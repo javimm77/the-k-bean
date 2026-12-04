@@ -38,15 +38,33 @@ jobs:
           printf 'vst3=%s\nau=%s\n' "$vst3" "$au" >> "$GITHUB_OUTPUT"
 
       - name: Validate the Audio Unit without firmware
+        shell: bash
         env:
           AU_BUNDLE: ${{ steps.bundles.outputs.au }}
         run: |
-          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
-          ditto "$AU_BUNDLE" "$HOME/Library/Audio/Plug-Ins/Components/The K-Bean.component"
-          auval -v aumf Mot2 PodF | tee auval.log
+          plist="$AU_BUNDLE/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print AudioComponents:0:type' "$plist")" = aumf
+          test "$(/usr/libexec/PlistBuddy -c 'Print AudioComponents:0:subtype' "$plist")" = Mot2
+          test "$(/usr/libexec/PlistBuddy -c 'Print AudioComponents:0:manufacturer' "$plist")" = PodF
+
+          components=/Library/Audio/Plug-Ins/Components
+          sudo mkdir -p "$components"
+          sudo ditto "$AU_BUNDLE" "$components/The K-Bean.component"
+          # The service can still be using its pre-installation component list.
+          killall -9 AudioComponentRegistrar || true
+          for attempt in 1 2 3 4 5; do
+            auval -a > au-list.log
+            if grep -Eq '^aumf[[:space:]]+Mot2[[:space:]]+PodF' au-list.log; then
+              break
+            fi
+            sleep 2
+          done
+          auval -v aumf Mot2 PodF 2>&1 | tee auval.log
           grep -q 'AU VALIDATION SUCCEEDED' auval.log
 
       - name: Package the bundles
+        id: package
+        if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
         env:
           VST3_BUNDLE: ${{ steps.bundles.outputs.vst3 }}
           AU_BUNDLE: ${{ steps.bundles.outputs.au }}
@@ -58,6 +76,7 @@ jobs:
           ditto -c -k macos-package The-K-Bean-macos-arm64.zip
 
       - name: Upload the macOS package
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: the-k-bean-macos-arm64
