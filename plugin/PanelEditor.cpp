@@ -1,0 +1,797 @@
+#include "PluginProcessor.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace pod {
+namespace {
+
+constexpr auto cream = 0xfff8e9da;
+constexpr auto dim = 0xffe6bbb1;
+constexpr auto dark = 0xff281619;
+constexpr auto accent = 0xffffb38c;
+
+// Model IDs use the Line 6 MIDI Controller Reference. The physical detent
+// order comes from the firmware's decoder tables in PanelLayout.
+constexpr std::array ampNames{
+    "Tube Preamp", "POD Clean", "POD Crunch", "POD Drive", "POD Layer", "Small Tweed", "Tweed Blues", "Black Panel",
+    "Modern Class A", "Brit Class A", "Brit Blues", "Brit Classic", "Brit Hi Gain", "Rectified '94", "Modern Hi Gain", "Fuzz Box",
+    "Jazz Clean", "Boutique 1", "Boutique 2", "Brit Class A 2", "Brit Class A 3", "Small Tweed 2", "Black Panel 2", "Boutique 3",
+    "California Crunch 1", "California Crunch 2", "Rectified 2", "Modern Hi Gain 2", "Line 6 Twang", "Line 6 Crunch 2", "Line 6 Blues", "Line 6 Insane"
+};
+constexpr std::array effectNames{
+    "Chorus 2", "Flanger 1", "Rotary", "Flanger 2", "Delay + Chorus 1", "Delay + Tremolo", "Delay", "Delay + Compressor",
+    "Chorus 1", "Tremolo", "Bypass", "Compressor", "Delay + Chorus 2", "Delay + Flanger 1", "Delay + Swell", "Delay + Flanger 2"
+};
+constexpr std::array cabinetNames{
+    "1x8 Tweed Champ", "1x12 Tweed Deluxe", "1x12 AC15", "1x12 Blackface Deluxe", "1x12 Flextone",
+    "2x12 Blackface Twin", "2x12 AC30", "2x12 Chieftain", "2x12 POD", "4x10 Bassman", "4x10 POD",
+    "4x12 V30", "4x12 '70s", "4x12 Off Axis", "4x12 POD", "No Cabinet"
+};
+constexpr std::array potNames{"Drive", "Bass", "Middle", "Treble", "Channel Volume", "Reverb", "Effect Tweak"};
+constexpr std::array tapNames{"Drive Boost", "Delay Feedback", "Delay Level", "Presence Boost", "Volume Boost", "Reverb Decay", "Fine Speed"};
+
+struct ButtonInfo { const char* name; int key; unsigned bit; int led; };
+constexpr std::array buttons{
+    ButtonInfo{"Next", 'Q', 8, -1}, ButtonInfo{"Manual", 'W', 6, 2},
+    ButtonInfo{"MIDI", 'E', 10, 3}, ButtonInfo{"Save", 'R', 5, 6},
+    ButtonInfo{"Previous", 'A', 7, -1}, ButtonInfo{"Tuner", 'S', 9, 8},
+    ButtonInfo{"Noise Gate", 'D', 11, 5}, ButtonInfo{"Tap", 'F', 4, 7}
+};
+constexpr unsigned tapMask = HeadlessArm::tapButtonMask;
+constexpr unsigned effectsSelector = 0, ampSelector = 1, cabinetSelector = 2;
+constexpr unsigned tunerLamp = 1u << 8, flatLamp = 1u << 9, sharpLamp = 1u << 10;
+constexpr int advancedHeight = 111;
+using AdvancedControl = PluginProcessor::AdvancedControl;
+
+class PanelLook final : public juce::LookAndFeel_V4 {
+public:
+    PanelLook() {
+        setColour(juce::Label::textColourId, juce::Colour(cream));
+        setColour(juce::Slider::textBoxTextColourId, juce::Colour(cream));
+        setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(dark));
+        setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0xff674247));
+        setColour(juce::Slider::trackColourId, juce::Colour(accent));
+        setColour(juce::Slider::thumbColourId, juce::Colour(cream));
+        setColour(juce::ComboBox::backgroundColourId, juce::Colour(dark));
+        setColour(juce::ComboBox::textColourId, juce::Colour(cream));
+        setColour(juce::TextButton::buttonColourId, juce::Colour(dark));
+        setColour(juce::TextButton::textColourOffId, juce::Colour(cream));
+    }
+
+    juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) override {
+        auto options = LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label);
+        if (box.getComponentID() == "pod-amp")
+            return options.withItemThatMustBeVisible(0).withStandardItemHeight(24);
+        return options;
+    }
+
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position,
+                          float start, float end, juce::Slider& slider) override {
+        const auto bounds = juce::Rectangle<float>(x, y, width, height).reduced(5);
+        const auto center = bounds.getCentre();
+        const auto radius = std::min(bounds.getWidth(), bounds.getHeight()) / 2;
+        if (radius < 6)
+            return;
+        const auto angle = start + position * (end - start);
+        g.setOpacity(slider.isEnabled() ? 1.0f : 0.45f);
+        juce::Path arc;
+        arc.addCentredArc(center.x, center.y, radius, radius, 0, start, end, true);
+        g.setColour(juce::Colour(0xff3f181e));
+        g.strokePath(arc, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (position > 0) {
+            arc.clear();
+            arc.addCentredArc(center.x, center.y, radius, radius, 0, start, angle, true);
+            g.setColour(juce::Colour(accent));
+            g.strokePath(arc, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        const auto dial = juce::Rectangle<float>(2 * radius, 2 * radius).withCentre(center).reduced(6);
+        g.setColour(juce::Colour(dark));
+        g.fillEllipse(dial);
+        g.setColour(juce::Colour(0xff66454b));
+        g.drawEllipse(dial, 1);
+        g.setColour(juce::Colour(cream));
+        g.drawLine({center.getPointOnCircumference(radius * 0.27f, angle),
+                    center.getPointOnCircumference(radius - 10, angle)}, 2.5f);
+    }
+};
+
+class Display final : public juce::Component {
+public:
+    Display() { setTitle("The K-Bean display"); setComponentID("pod-display"); }
+
+    void setState(std::array<std::uint8_t, 3> next, unsigned lights) {
+        const auto tuningLights = (lights & tunerLamp) ? lights & (tunerLamp | flatLamp | sharpLamp) : 0;
+        if (glyphs != next || tunerLights != tuningLights) {
+            glyphs = next;
+            tunerLights = tuningLights;
+            repaint();
+        }
+    }
+
+    void paint(juce::Graphics& g) override {
+        auto digits = getLocalBounds().toFloat();
+        g.setColour(juce::Colour(0xff1c1013));
+        g.fillRoundedRectangle(digits.reduced(tunerLights ? 0.0f : 12.0f, 0), 9);
+        if (tunerLights) {
+            g.setFont(juce::FontOptions(10.0f));
+            paintTuningLamp(g, digits.removeFromLeft(28), true, tunerLights & flatLamp);
+            paintTuningLamp(g, digits.removeFromRight(28), false, tunerLights & sharpLamp);
+        }
+        const auto scale = std::min(digits.getWidth() / 106.0f, digits.getHeight() / 54.0f);
+        const auto center = digits.getCentre();
+        g.addTransform(juce::AffineTransform::scale(scale).translated(center.x - 53 * scale, center.y - 27 * scale));
+        const std::array<juce::Rectangle<float>, 8> segments{{
+            {6, 4, 16, 3.5f}, {22, 8, 3.5f, 16}, {22, 27, 3.5f, 16}, {6, 44, 16, 3.5f},
+            {2, 27, 3.5f, 16}, {2, 8, 3.5f, 16}, {6, 24, 16, 3.5f}, {27, 44, 3.5f, 3.5f}
+        }};
+        for (unsigned digit = 0; digit < glyphs.size(); ++digit) {
+            for (unsigned bit = 0; bit < segments.size(); ++bit) {
+                g.setColour(juce::Colour(glyphs[digit] & (1u << bit) ? 0xffff654e : 0xff391e23));
+                g.fillRoundedRectangle(segments[bit].translated(3.0f + 34.0f * digit, 1), 1.2f);
+            }
+        }
+    }
+
+private:
+    static void paintTuningLamp(juce::Graphics& g, juce::Rectangle<float> area, bool flat, bool lit) {
+        const auto x = area.getCentreX();
+        const auto y = area.getCentreY() - 6.0f;
+        const auto tip = flat ? -5.0f : 5.0f;
+        juce::Path arrow;
+        arrow.addTriangle(x + tip, y, x - tip, y - 5, x - tip, y + 5);
+        g.setColour(juce::Colour(lit ? 0xffff654e : 0xff532a2e));
+        g.fillPath(arrow);
+        g.setColour(juce::Colour(lit ? cream : dim));
+        g.drawText(flat ? "Flat" : "Sharp", area.withTop(y + 7).withHeight(12), juce::Justification::centred);
+    }
+
+    std::array<std::uint8_t, 3> glyphs{};
+    unsigned tunerLights = 0;
+};
+
+class Indicators final : public juce::Component {
+public:
+    Indicators() { setTitle("Clip, MIDI and Edited indicators"); setComponentID("pod-indicators"); }
+
+    void setLights(std::array<bool, 3> next) {
+        if (lights != next) {
+            lights = next;
+            repaint();
+        }
+    }
+
+    void paint(juce::Graphics& g) override {
+        constexpr std::array names{"Clip", "MIDI", "Edited"};
+        auto row = getLocalBounds().withTrimmedTop(12);
+        g.setFont(juce::FontOptions(12));
+        for (unsigned i = 0; i < lights.size(); ++i) {
+            auto cell = row.removeFromLeft(row.getWidth() / static_cast<int>(lights.size() - i));
+            const auto top = cell.removeFromTop(17).toFloat();
+            const auto lamp = juce::Rectangle<float>(11, 11).withCentre(top.getCentre());
+            g.setColour(juce::Colour(dark));
+            g.fillEllipse(lamp.expanded(1));
+            g.setColour(juce::Colour(lights[i] ? 0xffff8868 : 0xff532a2e));
+            g.fillEllipse(lamp);
+            g.setColour(juce::Colour(cream));
+            g.drawText(names[i], cell.removeFromTop(17), juce::Justification::centred);
+        }
+    }
+
+private:
+    std::array<bool, 3> lights{};
+};
+
+class PanelEditor final : public juce::AudioProcessorEditor, private juce::Timer, private juce::KeyListener {
+public:
+    explicit PanelEditor(PluginProcessor& owner)
+        : AudioProcessorEditor(owner), processor(owner),
+          inputAttachment(owner.inputGainParameter(), input),
+          outputAttachment(owner.outputLevelParameter(), output) {
+        setLookAndFeel(&look);
+        setWantsKeyboardFocus(true);
+        setFocusContainerType(FocusContainerType::keyboardFocusContainer);
+        addKeyListener(this);
+        addAndMakeVisible(firmwareError);
+        firmwareError.setJustificationType(juce::Justification::centredRight);
+        firmwareError.setColour(juce::Label::textColourId, juce::Colour(cream));
+        addAndMakeVisible(locate);
+        locate.setComponentID("pod-firmware");
+        locate.onClick = [this] { openFirmwareMenu(); };
+        addAndMakeVisible(power);
+        power.setComponentID("pod-power");
+        power.setTooltip("Hold F for service tests, R for Cabinet Tuning, or Q + A for factory reset while powering on");
+        power.onClick = [this] {
+            const auto enabling = !processor.poweredOn();
+            const auto pressed = mouseButtons | keyButtons;
+            if (processor.setPower(enabling, pressed))
+                sentButtons = enabling ? pressed : 0;
+            timerCallback();
+        };
+        addAndMakeVisible(display);
+        addAndMakeVisible(indicators);
+        addAndMakeVisible(visual);
+        visual.setComponentID("pod-visual");
+        visual.onClick = [this] {
+            processor.setVisualPanel(!processor.visualPanel());
+            timerCallback();
+        };
+        configureGain(input, inputLabel, "Input Gain (dB)");
+        configureGain(output, outputLabel, "Output Level (dB)");
+        configureAdvanced();
+        for (unsigned i = 0; i < pots.size(); ++i)
+            configurePot(pots[i], i);
+        constexpr std::array selectorIds{"pod-effects", "pod-amp", "pod-cabinet"};
+        for (unsigned i = 0; i < selectors.size(); ++i) {
+            auto& selector = selectors[i];
+            addAndMakeVisible(selector.label);
+            addAndMakeVisible(selector.control);
+            addAndMakeVisible(selector.active);
+            selector.control.setComponentID(selectorIds[i]);
+            selector.control.onChange = [this, i] { selectModel(i); };
+        }
+        auto& amps = selectors[ampSelector].control;
+        amps.addSectionHeading("Panel models");
+        for (unsigned i = 0; i < 16; ++i)
+            amps.addItem(ampNames[i], i + 1);
+        amps.getRootMenu()->addColumnBreak();
+        amps.addSectionHeading("Tap models");
+        for (unsigned i = 16; i < ampNames.size(); ++i)
+            amps.addItem(ampNames[i], i + 1);
+        for (unsigned i = 0; i < cabinetNames.size(); ++i)
+            selectors[cabinetSelector].control.addItem(cabinetNames[i], i + 1);
+        for (unsigned i = 0; i < buttons.size(); ++i) {
+            auto& control = buttonControls[i];
+            control.setButtonText(i == 0 ? juce::String::charToString(0x25b2) :
+                                  i == 4 ? juce::String::charToString(0x25bc) : juce::String(buttons[i].name));
+            control.setTitle(buttons[i].name);
+            control.setTooltip(juce::String(buttons[i].name) + " (" + juce::String::charToString(buttons[i].key) + ")");
+            control.setComponentID(juce::String("pod-button-") + buttons[i].name);
+            addAndMakeVisible(control);
+            control.onStateChange = [this, i] {
+                const auto mask = 1u << buttons[i].bit;
+                mouseButtons = (mouseButtons & ~mask) | (buttonControls[i].isDown() ? mask : 0);
+                sendButtons();
+            };
+        }
+        for (auto* control : {&air, &stereo})
+            addAndMakeVisible(*control);
+        air.setComponentID("pod-air");
+        stereo.setComponentID("pod-stereo");
+        air.onClick = [this] {
+            if (view) {
+                const auto next = view->state.adc[7] < 512 ? 1023 : 0;
+                processor.postPanel(ControlEventKind::PanelAdc, 7, next);
+            }
+        };
+        stereo.onClick = [this] {
+            if (view)
+                processor.postPanel(ControlEventKind::PanelDigitalBit, 1, !(view->state.digital & 2));
+        };
+        setResizable(true, true);
+        setResizeLimits(880, 385, 1260, 620);
+        setSize(924, 418);
+        timerCallback();
+        startTimerHz(30);
+    }
+
+    ~PanelEditor() override {
+        stopTimer();
+        mouseButtons = keyButtons = 0;
+        sendButtons();
+        setLookAndFeel(nullptr);
+    }
+
+    void mouseDown(const juce::MouseEvent&) override { grabKeyboardFocus(); }
+
+    void paint(juce::Graphics& g) override {
+        g.fillAll(juce::Colour(0xff21191c));
+        const auto face = getLocalBounds().toFloat().reduced(8);
+        g.setGradientFill({juce::Colour(0xffaa343f), face.getTopLeft(), juce::Colour(0xff651f2b), face.getBottomRight(), false});
+        g.fillRoundedRectangle(face, 20);
+        g.setColour(juce::Colour(0xffc15e62));
+        g.drawRoundedRectangle(face, 20, 1);
+        g.setColour(juce::Colour(cream));
+        g.setFont(juce::FontOptions(29, juce::Font::bold));
+        g.drawText(processor.getName(), 30, 22, 180, 34, juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffcf7375));
+        const auto extraHeight = advancedPanel.isVisible() ? advancedHeight : 0;
+        g.drawHorizontalLine(getHeight() - 70 - extraHeight, 28.0f, static_cast<float>(getWidth() - 28));
+        if (extraHeight)
+            g.drawHorizontalLine(getHeight() - advancedHeight - 20, 28.0f, static_cast<float>(getWidth() - 28));
+    }
+
+    void resized() override {
+        auto bounds = getLocalBounds().reduced(28, 20);
+        auto header = bounds.removeFromTop(58);
+        header.removeFromLeft(178);
+        auto firmwareArea = header.removeFromRight(164).withTrimmedTop(8);
+        locate.setBounds(firmwareArea.removeFromTop(37).reduced(0, 2));
+        firmwareError.setBounds(firmwareArea);
+        display.setBounds(header.removeFromLeft(164).reduced(2, 0));
+        visual.setBounds(header.removeFromLeft(86).reduced(2, 12));
+        power.setBounds(header.removeFromLeft(104).reduced(4, 12));
+        indicators.setBounds(header.withSizeKeepingCentre(124, header.getHeight()));
+        bounds.removeFromTop(10);
+        if (advancedPanel.isVisible())
+            layoutAdvanced(bounds.removeFromBottom(advancedHeight));
+        auto bottom = bounds.removeFromBottom(42);
+        advanced.setBounds(bottom.removeFromRight(104).reduced(4, 7));
+        const auto gainWidth = (bottom.getWidth() - 223) / 2;
+        layoutGain(bottom.removeFromLeft(gainWidth), input, inputLabel);
+        layoutGain(bottom.removeFromLeft(gainWidth), output, outputLabel);
+        air.setBounds(bottom.removeFromLeft(115).reduced(4, 7));
+        stereo.setBounds(bottom.removeFromLeft(108).reduced(4, 7));
+        auto switching = bounds.removeFromBottom(82);
+        auto selectorArea = switching.removeFromLeft(switching.getWidth() * 60 / 100);
+        const auto selectorWidth = selectorArea.getWidth() / 3;
+        layoutSelector(selectors[ampSelector], selectorArea.removeFromLeft(selectorWidth));
+        layoutSelector(selectors[cabinetSelector], selectorArea.removeFromLeft(selectorWidth));
+        layoutSelector(selectors[effectsSelector], selectorArea);
+        for (unsigned row = 0; row < 2; ++row) {
+            auto line = switching.removeFromTop(38);
+            for (unsigned col = 0; col < 4; ++col)
+                buttonControls[row * 4 + col].setBounds(line.removeFromLeft(line.getWidth() / (4 - col)).reduced(3, 4));
+        }
+        bounds.removeFromBottom(12);
+        for (unsigned i = 0; i < pots.size(); ++i) {
+            auto cell = bounds.removeFromLeft(bounds.getWidth() / (pots.size() - i)).reduced(4, 0);
+            pots[i].label.setBounds(cell.removeFromTop(25));
+            pots[i].active.setBounds(cell.removeFromBottom(24));
+            pots[i].slider.setBounds(cell);
+        }
+    }
+
+private:
+    struct Pot {
+        juce::Label label, active;
+        juce::Slider slider;
+        bool dragging = false;
+    };
+    struct Selector {
+        juce::Label label, active;
+        juce::ComboBox control;
+        int handledItem = 0;
+
+        bool canRefresh() const {
+            // JUCE closes the popup before it delivers the new item's onChange.
+            return !control.isPopupActive() && control.getSelectedId() == handledItem;
+        }
+
+        void showItem(int item) {
+            control.setSelectedId(item, juce::dontSendNotification);
+            handledItem = control.getSelectedId();
+        }
+    };
+
+    void configureAdvanced() {
+        addAndMakeVisible(advanced);
+        addChildComponent(advancedPanel);
+        advancedPanel.setComponentID("pod-advanced-panel");
+        advanced.setComponentID("pod-advanced");
+        advanced.onClick = [this] {
+            const auto show = !advancedPanel.isVisible();
+            const auto height = getHeight() + (show ? advancedHeight : -advancedHeight);
+            const auto extra = show ? advancedHeight : 0;
+            advancedPanel.setVisible(show);
+            advanced.setToggleState(show, juce::dontSendNotification);
+            setResizeLimits(880, 385 + extra, 1260, 620 + extra);
+            setSize(getWidth(), height);
+            resized();
+        };
+        advancedPanel.addAndMakeVisible(reverbTypeLabel);
+        reverbTypeLabel.setText("Reverb Type", juce::dontSendNotification);
+        advancedPanel.addAndMakeVisible(reverbType);
+        reverbType.setComponentID("pod-reverb-type");
+        reverbType.setTitle("Reverb Type");
+        reverbType.addItem("Spring", 1);
+        reverbType.addItem("Room", 2);
+        reverbType.onChange = [this] {
+            if (const auto selected = reverbType.getSelectedId())
+                processor.postAdvanced(AdvancedControl::ReverbType, selected == 2 ? 127 : 0);
+        };
+        constexpr std::array names{"Gate Threshold", "Gate Decay", "A.I.R. Room"};
+        constexpr std::array ids{"pod-gate-threshold", "pod-gate-decay", "pod-air-room"};
+        constexpr std::array controls{AdvancedControl::GateThreshold, AdvancedControl::GateDecay, AdvancedControl::AirRoom};
+        for (unsigned i = 0; i < advancedValues.size(); ++i) {
+            auto& slider = advancedValues[i];
+            auto& label = advancedLabels[i];
+            advancedPanel.addAndMakeVisible(label);
+            label.setText(names[i], juce::dontSendNotification);
+            advancedPanel.addAndMakeVisible(slider);
+            slider.setComponentID(ids[i]);
+            slider.setTitle(names[i]);
+            slider.setSliderStyle(juce::Slider::LinearHorizontal);
+            slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 26);
+            slider.setRange(0.0, 10.0, 0.0);
+            slider.setNumDecimalPlacesToDisplay(2);
+            slider.onValueChange = [this, i, control = controls[i]] {
+                processor.postAdvanced(control, static_cast<std::uint8_t>(std::lround(12.7 * advancedValues[i].getValue())));
+            };
+        }
+        advancedValues.back().setTooltip("A.I.R. Room is audible in Direct mode");
+
+        advancedPanel.addAndMakeVisible(dspBuffer);
+        dspBuffer.setComponentID("pod-dsp-buffer");
+        dspBuffer.setTitle("DSP Buffer");
+        dspBuffer.setTooltip("Trade one additional host audio block of latency for more DSP scheduling time");
+        dspBuffer.onClick = [this] {
+            processor.setBufferedAudio(!processor.bufferedAudio());
+            refreshAdvanced();
+        };
+
+        constexpr std::array startupIds{"pod-cabinet-tuning", "pod-service-tests", "pod-factory-reset"};
+        for (unsigned i = 0; i < startupButtons.size(); ++i) {
+            advancedPanel.addAndMakeVisible(startupButtons[i]);
+            startupButtons[i].setComponentID(startupIds[i]);
+        }
+        startupButtons[0].onClick = [this] { startWithButtons(HeadlessArm::saveButtonMask); };
+        startupButtons[1].onClick = [this] { startWithButtons(tapMask); };
+        startupButtons[2].onClick = [this] {
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
+                .withIconType(juce::MessageBoxIconType::WarningIcon)
+                .withTitle("Factory reset " + processor.getName() + "?")
+                .withMessage("This erases the user presets, model defaults and global settings in this instance.")
+                .withButton("Reset")
+                .withButton("Cancel")
+                .withAssociatedComponent(this), [safe = juce::Component::SafePointer<PanelEditor>(this)](int result) {
+                    if (safe && result == 1)
+                        safe->startWithButtons(HeadlessArm::startupArrowMask);
+                });
+        };
+    }
+
+    void layoutAdvanced(juce::Rectangle<int> bounds) {
+        advancedPanel.setBounds(bounds);
+        auto row = advancedPanel.getLocalBounds().withTrimmedTop(8);
+        auto startup = row.removeFromBottom(39).reduced(3, 5);
+        for (auto& button : startupButtons)
+            button.setBounds(startup.removeFromLeft(148).reduced(3, 0));
+        dspBuffer.setBounds(startup.removeFromLeft(172).reduced(3, 0));
+        const auto column = row.getWidth() / 4;
+        auto reverb = row.removeFromLeft(column).reduced(6, 0);
+        reverbTypeLabel.setBounds(reverb.removeFromTop(22));
+        reverbType.setBounds(reverb.removeFromTop(30));
+        for (unsigned i = 0; i < advancedValues.size(); ++i) {
+            auto cell = row.removeFromLeft(column).reduced(6, 0);
+            advancedLabels[i].setBounds(cell.removeFromTop(22));
+            advancedValues[i].setBounds(cell.removeFromTop(30));
+        }
+    }
+
+    void refreshAdvanced() {
+        const auto buffered = processor.bufferedAudio();
+        dspBuffer.setButtonText(buffered ? "DSP Buffer: 1 block" : "DSP Buffer: 0 blocks");
+        dspBuffer.setToggleState(buffered, juce::dontSendNotification);
+        const auto available = view && view->state.advancedAvailable;
+        reverbType.setEnabled(available);
+        if (!reverbType.isPopupActive())
+            reverbType.setSelectedId(view ? 1 + view->state.roomReverb : 0, juce::dontSendNotification);
+        for (auto& slider : advancedValues)
+            slider.setEnabled(available);
+        if (!view)
+            return;
+        const auto& state = view->state;
+        const std::array values{state.gateThreshold, state.gateDecay, state.airRoom};
+        for (unsigned i = 0; i < values.size(); ++i) {
+            auto& slider = advancedValues[i];
+            const auto* editor = dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent());
+            if (!slider.isMouseButtonDown(true) && !(editor && slider.isParentOf(editor)))
+                slider.setValue(10.0 * std::min(int(values[i]), 254) / 254.0, juce::dontSendNotification);
+        }
+    }
+
+    void chooseFirmware(const juce::File& activeFile) {
+        chooser = std::make_unique<juce::FileChooser>("Locate Moto POD 2.54 firmware", activeFile, "*.mpf");
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe = juce::Component::SafePointer<PanelEditor>(this)](const auto& selection) {
+                if (safe && selection.getResult() != juce::File{}) {
+                    safe->processor.loadFirmware(selection.getResult());
+                    safe->timerCallback();
+                }
+            });
+    }
+
+    void openFirmwareMenu() {
+        const auto info = processor.firmwareStatus();
+        if (info.activeFile == juce::File{}) {
+            chooseFirmware({});
+            return;
+        }
+        juce::PopupMenu menu;
+        menu.addItem(1, "Choose another file...");
+        menu.addItem(2, "Show in folder", info.activeFile.existsAsFile());
+        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(locate),
+            [safe = juce::Component::SafePointer<PanelEditor>(this), file = info.activeFile](int choice) {
+                if (!safe)
+                    return;
+                if (choice == 1)
+                    safe->chooseFirmware(file);
+                else if (choice == 2)
+                    file.revealToUser();
+            });
+    }
+
+    void configurePot(Pot& pot, unsigned index) {
+        addAndMakeVisible(pot.label);
+        pot.label.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(pot.active);
+        pot.active.setJustificationType(juce::Justification::centred);
+        pot.active.setColour(juce::Label::textColourId, juce::Colour(dim));
+        addAndMakeVisible(pot.slider);
+        pot.slider.setComponentID(juce::String("pod-pot-") + juce::String(index));
+        pot.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        pot.slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 25);
+        pot.slider.setRange(0, 10, 10.0 / 255);
+        pot.slider.setNumDecimalPlacesToDisplay(2);
+        pot.slider.onDragStart = [&pot] { pot.dragging = true; };
+        pot.slider.onDragEnd = [&pot] { pot.dragging = false; };
+        pot.slider.onValueChange = [this, &pot, index] {
+            processor.postPanel(ControlEventKind::PanelAdc, index, static_cast<unsigned>(std::lround(102.3 * pot.slider.getValue())));
+        };
+    }
+
+    void configureGain(juce::Slider& slider, juce::Label& label, const char* name) {
+        addAndMakeVisible(label);
+        label.setText(name, juce::dontSendNotification);
+        addAndMakeVisible(slider);
+        slider.setSliderStyle(juce::Slider::LinearHorizontal);
+        slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 72, 26);
+        slider.setTitle(name);
+    }
+
+    static void layoutGain(juce::Rectangle<int> row, juce::Slider& slider, juce::Label& label) {
+        label.setBounds(row.removeFromLeft(108));
+        slider.setBounds(row.reduced(6, 5));
+    }
+
+    static void layoutSelector(Selector& selector, juce::Rectangle<int> bounds) {
+        bounds = bounds.reduced(6, 2);
+        selector.label.setBounds(bounds.removeFromTop(20));
+        selector.control.setBounds(bounds.removeFromTop(30));
+        selector.active.setBounds(bounds.removeFromTop(22));
+    }
+
+    void sendButtons() {
+        if (!processor.poweredOn()) {
+            sentButtons = 0;
+            return;
+        }
+        const auto pressed = mouseButtons | keyButtons;
+        // Releases precede new presses. A failed enqueue is retried by the timer.
+        for (bool down : {false, true}) {
+            for (const auto& button : buttons) {
+                const auto mask = 1u << button.bit;
+                if (((pressed ^ sentButtons) & mask) && bool(pressed & mask) == down &&
+                    processor.postPanel(ControlEventKind::PanelDigitalBit, button.bit, down))
+                    sentButtons ^= mask;
+            }
+        }
+    }
+
+    void startWithButtons(unsigned mask) {
+        if (processor.setPower(false, 0)) {
+            sentButtons = 0;
+            if (processor.setPower(true, mask))
+                sentButtons = mask;
+        }
+        timerCallback();
+    }
+
+    bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
+        if (!power.isEnabled() || key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
+            return false;
+        const auto code = juce::CharacterFunctions::toUpperCase(
+            key.getTextCharacter() ? key.getTextCharacter() : static_cast<juce::juce_wchar>(key.getKeyCode()));
+        for (const auto& button : buttons) {
+            if (code != static_cast<juce::juce_wchar>(button.key))
+                continue;
+            keyButtons |= 1u << button.bit;
+            sendButtons();
+            timerCallback();
+            return true;
+        }
+        return false;
+    }
+
+    bool keyStateChanged(bool, juce::Component*) override {
+        const auto before = keyButtons;
+        for (const auto& button : buttons)
+            if (!juce::KeyPress::isKeyCurrentlyDown(button.key))
+                keyButtons &= ~(1u << button.bit);
+        sendButtons();
+        return before != keyButtons;
+    }
+
+    void focusOfChildComponentChanged(FocusChangeType) override {
+        if (!hasKeyboardFocus(true)) {
+            keyButtons = 0;
+            sendButtons();
+        }
+    }
+
+    void selectModel(unsigned selector) {
+        auto& menu = selectors[selector];
+        const auto item = menu.control.getSelectedId();
+        if (item == menu.handledItem)
+            return;
+        menu.handledItem = item;
+        if (!view || item <= 0)
+            return;
+        const auto model = static_cast<unsigned>(item - 1);
+        const auto& layout = view->layout;
+        if (selector == ampSelector) {
+            const bool upper = model >= 16;
+            const auto detent = upper ? std::ranges::find(layout.upperAmps, model) - layout.upperAmps.begin() : model;
+            if (detent < 16)
+                processor.postPanel(ControlEventKind::PanelMenuDetent, ampSelector + 2 * upper, layout.rawSelector[ampSelector][detent]);
+        } else if (selector == cabinetSelector || model >= 16) {
+            const auto cabinet = model % 16;
+            const auto detent = (cabinet + 1) % 16;
+            processor.postPanel(ControlEventKind::PanelMenuDetent, cabinetSelector, layout.rawSelector[effectsSelector][detent]);
+        } else {
+            const auto detent = std::ranges::find(layout.effects, model) - layout.effects.begin();
+            if (detent < 16)
+                processor.postPanel(ControlEventKind::PanelMenuDetent, effectsSelector, layout.rawSelector[effectsSelector][detent]);
+        }
+    }
+
+    void refreshSelectors(bool tap, bool visualMode) {
+        auto& effects = selectors[effectsSelector];
+        if (view && effectsMenuTap != tap && effects.canRefresh()) {
+            effects.control.clear(juce::dontSendNotification);
+            effects.handledItem = 0;
+            for (unsigned detent = 0; detent < 16; ++detent) {
+                const auto model = tap ? (detent + 15) % 16 : view->layout.effects[detent];
+                effects.control.addItem(tap ? cabinetNames[model] : effectNames[model], model + (tap ? 17 : 1));
+            }
+            effectsMenuTap = tap;
+        }
+        constexpr std::array names{"Effects", "Amp Models", "Cabinet"};
+        for (unsigned i = 0; i < selectors.size(); ++i) {
+            auto& selector = selectors[i];
+            const bool tapEffects = i == effectsSelector && effectsMenuTap.value_or(tap);
+            const auto* name = tapEffects ? "Cabinet (Tap)" : i == ampSelector && tap ? "Amp Models (Tap)" : names[i];
+            selector.label.setText(name, juce::dontSendNotification);
+            selector.control.setTitle(name);
+            selector.control.setEnabled(bool(view));
+            if (!view) {
+                selector.showItem(0);
+                selector.active.setText({}, juce::dontSendNotification);
+                continue;
+            }
+            const auto& state = view->state;
+            const auto& layout = view->layout;
+            auto update = [&selector, visualMode](const auto& modelNames, unsigned active, unsigned shown, int firstItem) {
+                if (selector.canRefresh())
+                    selector.showItem(shown < modelNames.size() ? firstItem + shown : 0);
+                selector.active.setText(!visualMode && active < modelNames.size() ? "Active " + juce::String(modelNames[active]) : juce::String{},
+                                        juce::dontSendNotification);
+            };
+            if (i == ampSelector) {
+                const auto detent = state.detents[ampSelector];
+                const auto shown = visualMode ? state.amp : tap ? layout.upperAmps[detent] : detent;
+                update(ampNames, state.amp, shown, 1);
+            } else if (tapEffects || i == cabinetSelector) {
+                const auto shown = visualMode || i == cabinetSelector ? state.cabinet : (state.detents[effectsSelector] + 15) % 16;
+                update(cabinetNames, state.cabinet, shown, tapEffects ? 17 : 1);
+            } else {
+                const auto shown = visualMode ? state.effect : layout.effects[state.detents[effectsSelector]];
+                update(effectNames, state.effect, shown, 1);
+            }
+        }
+    }
+
+    void refreshFirmware() {
+        const auto info = processor.firmwareStatus();
+        const auto hasFirmware = info.activeFile != juce::File{};
+        power.setEnabled(hasFirmware);
+        for (auto& button : startupButtons)
+            button.setEnabled(hasFirmware);
+        power.setButtonText(hasFirmware && processor.poweredOn() ? "Power On" : "Power Off");
+        power.setToggleState(hasFirmware && processor.poweredOn(), juce::dontSendNotification);
+        locate.setButtonText(hasFirmware ? juce::String::fromUTF8("Firmware OK · 2.54") :
+                             info.rejected ? juce::String::fromUTF8("Firmware error · Retry...") : "Locate firmware...");
+        firmwareError.setText(info.error, juce::dontSendNotification);
+        locate.setTooltip(info.error.isEmpty() ? (hasFirmware ? info.activeFile.getFullPathName() : "Choose Moto POD 2.54 firmware") : info.error);
+    }
+
+    void timerCallback() override {
+        const auto oldView = bool(view);
+        view = processor.panelView();
+        const auto enabled = bool(view);
+        const auto isVisual = processor.visualPanel();
+        if (enabled != oldView)
+            effectsMenuTap.reset();
+        const auto tap = (view && view->state.tap) || ((mouseButtons | keyButtons) & tapMask);
+        sendButtons();
+        refreshFirmware();
+        visual.setButtonText(isVisual ? "Visual" : "Real");
+        visual.setTooltip("Show physical positions or active settings");
+        const auto lights = enabled ? view->state.indicators : 0;
+        display.setState(enabled ? view->state.glyphs : std::array<std::uint8_t, 3>{}, lights);
+        indicators.setLights({
+            enabled && (view->clipPulse || (lights & (1u << 0))),
+            enabled && (view->midiPulse || (lights & (1u << 4))),
+            bool(lights & (1u << 1))
+        });
+        for (unsigned i = 0; i < pots.size(); ++i) {
+            auto& pot = pots[i];
+            const auto* name = tap ? tapNames[i] : potNames[i];
+            pot.slider.setEnabled(enabled);
+            pot.label.setText(name, juce::dontSendNotification);
+            pot.slider.setTitle(name);
+            if (!enabled) {
+                pot.active.setText({}, juce::dontSendNotification);
+                continue;
+            }
+            const auto& state = view->state;
+            const auto active = 10.0 * (tap ? state.tapTone[i] : state.tone[i]) / 255.0;
+            const bool period = tap && i == 6;
+            const bool toggle = tap && (i == 0 || i == 3 || i == 4);
+            const auto* editor = dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent());
+            if (!pot.dragging && !pot.slider.isMouseButtonDown(true) && !(editor && pot.slider.isParentOf(editor)))
+                pot.slider.setValue(isVisual && !period ? active : 10.0 * state.adc[i] / 1023, juce::dontSendNotification);
+            const auto value = period ? juce::String(state.tempoMs) + " ms" : toggle ? (active > 0 ? "On" : "Off") : juce::String(active, 2);
+            pot.active.setText(isVisual ? (period ? value : juce::String{}) : "Active " + value, juce::dontSendNotification);
+        }
+        refreshSelectors(tap, isVisual);
+        refreshAdvanced();
+
+        bool tapLit = lights & (1u << 7);
+        if (tapLit && view->state.tapOnMs && view->state.tapOffMs) {
+            const auto now = juce::Time::getMillisecondCounter();
+            if (!tapBlinkStart || tapLedChangedAt != view->state.tapLedChangedAt) {
+                tapBlinkStart = now;
+                tapLedChangedAt = view->state.tapLedChangedAt;
+            }
+            const auto period = view->state.tapOnMs + view->state.tapOffMs;
+            tapLit = (now - *tapBlinkStart) % period < view->state.tapOnMs;
+        } else {
+            tapBlinkStart.reset();
+        }
+        for (unsigned i = 0; i < buttons.size(); ++i) {
+            buttonControls[i].setEnabled(enabled);
+            const auto led = buttons[i].led;
+            const auto lit = led == 7 ? tapLit : led >= 0 && (lights & (1u << led));
+            buttonControls[i].setColour(juce::TextButton::buttonColourId, juce::Colour(lit ? 0xff83404a : dark));
+        }
+        air.setEnabled(enabled);
+        stereo.setEnabled(enabled);
+        air.setButtonText(enabled && view->state.adc[7] >= 512 ? "A.I.R. Direct" : "A.I.R. Amp");
+        stereo.setButtonText(enabled && !(view->state.digital & 2) ? "Mono" : "Stereo");
+    }
+
+    PluginProcessor& processor;
+    PanelLook look;
+    juce::Label firmwareError, inputLabel, outputLabel;
+    juce::TextButton locate{"Locate firmware..."}, visual, air, stereo, power, advanced{"Advanced"};
+    Display display;
+    Indicators indicators;
+    juce::Component advancedPanel;
+    juce::Label reverbTypeLabel;
+    juce::ComboBox reverbType;
+    juce::TextButton dspBuffer;
+    std::array<juce::Label, 3> advancedLabels;
+    std::array<juce::Slider, 3> advancedValues;
+    std::array<juce::TextButton, 3> startupButtons{
+        juce::TextButton{"Cabinet Tuning"}, juce::TextButton{"Service Tests"}, juce::TextButton{"Factory Reset..."}
+    };
+    std::array<Pot, 7> pots;
+    std::array<Selector, 3> selectors;
+    std::array<juce::TextButton, 8> buttonControls;
+    juce::Slider input, output;
+    juce::SliderParameterAttachment inputAttachment, outputAttachment;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::optional<PluginProcessor::PanelView> view;
+    std::optional<bool> effectsMenuTap;
+    std::optional<std::uint32_t> tapBlinkStart;
+    std::uint64_t tapLedChangedAt = 0;
+    unsigned mouseButtons = 0, keyButtons = 0, sentButtons = 0;
+};
+
+} // namespace
+
+juce::AudioProcessorEditor* PluginProcessor::createEditor() { return new PanelEditor(*this); }
+
+} // namespace pod

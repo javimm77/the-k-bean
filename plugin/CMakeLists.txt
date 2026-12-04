@@ -1,0 +1,31 @@
+add_library(pod_plugin_engine STATIC Firmware.cpp StreamingBoard.cpp)
+target_compile_features(pod_plugin_engine PUBLIC cxx_std_20)
+target_compile_definitions(pod_plugin_engine PRIVATE JUCE_USE_CURL=0)
+target_link_libraries(pod_plugin_engine PUBLIC pod_headless_board PRIVATE juce::juce_cryptography)
+if(WIN32)
+    target_link_libraries(pod_plugin_engine PRIVATE avrt)
+endif()
+
+juce_add_plugin(TheKBean
+    COMPANY_NAME "The K-Bean Project"
+    BUNDLE_ID org.thekbean.plugin
+    # Keep both codes so existing DAW sessions can resolve the VST3 classes.
+    PLUGIN_MANUFACTURER_CODE PodF
+    PLUGIN_CODE Mot2
+    PRODUCT_NAME "The K-Bean"
+    FORMATS VST3
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT TRUE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    VST3_CATEGORIES Fx Distortion
+)
+target_sources(TheKBean PRIVATE AudioBridge.cpp PanelEditor.cpp PluginProcessor.cpp)
+target_compile_features(TheKBean PRIVATE cxx_std_20)
+target_compile_definitions(TheKBean PRIVATE
+    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_VST3_CAN_REPLACE_VST2=0 NOMINMAX)
+target_link_libraries(TheKBean PRIVATE
+    pod_plugin_engine juce::juce_audio_processors juce::juce_recommended_config_flags)
+
+if(BUILD_TESTING)
+    include("${PROJECT_SOURCE_DIR}/tools/verification/vst3/checks.cmake" OPTIONAL)
+endif()

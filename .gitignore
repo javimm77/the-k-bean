@@ -1,0 +1,10 @@
+/build/
+/CMakeUserPresets.json
+/.vs/
+*.mpf
+*.bin
+*.syx
+*.wav
+*.rpp
+*.rpp-bak
+*.vst3/

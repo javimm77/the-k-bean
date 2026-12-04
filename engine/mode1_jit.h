@@ -1,0 +1,52 @@
+#pragma once
+
+#include "dsp56kEmu/types.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+
+namespace dsp56k {
+class DSP;
+}
+
+namespace pod {
+
+class Mode1Jit {
+public:
+    using Word = dsp56k::TWord;
+    static constexpr Word springLoopStart = 0x3eb;
+    static constexpr Word dma0AddressRepeat = 0x48a;
+
+    explicit Mode1Jit(dsp56k::DSP& dsp);
+    ~Mode1Jit();
+    Mode1Jit(const Mode1Jit&) = delete;
+    Mode1Jit& operator=(const Mode1Jit&) = delete;
+
+    unsigned cyclesAt(Word pc, std::optional<Word> loopLast = std::nullopt) const {
+        if (pc >= blocks.size())
+            return 0;
+        const auto& block = blocks[pc];
+        if (loopLast && pc <= *loopLast && block.end > *loopLast + 1)
+            return 0;
+        return block.cycles;
+    }
+    Word execute(Word pc);
+    auto counts() const {
+        return std::array{executions, instructions, dspInstructions()};
+    }
+
+private:
+    struct Block {
+        Word end = 0, last = 0;
+        unsigned decoded = 0, instructions = 0, cycles = 0;
+    };
+
+    std::uint64_t dspInstructions() const;
+
+    dsp56k::DSP& dsp;
+    std::array<Block, 0x494> blocks{};
+    std::uint64_t firstInstruction, executions = 0, instructions = 0;
+};
+
+} // namespace pod

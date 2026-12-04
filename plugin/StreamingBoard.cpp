@@ -1,0 +1,425 @@
+#include "StreamingBoard.h"
+#include "dsp_context.h"
+
+#include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <avrt.h>
+#endif
+
+namespace pod {
+namespace {
+
+using Timeline = Mode1Timeline;
+using Op = Timeline::Operation;
+constexpr std::uint64_t slotTicks = 48'000'000 / (2 * StreamingBoard::sampleRate);
+constexpr std::uint64_t frameTicks = 2 * slotTicks;
+
+std::uint64_t frameBoundary(std::uint64_t tick) { return (tick + frameTicks - 1) / frameTicks * frameTicks; }
+
+std::uint64_t dspCycle(std::uint64_t tick) {
+    // Round from the 48 MHz peripheral clock up to the next 100 MHz DSP cycle.
+    return tick / 12 * 25 + (tick % 12 * 25 + 11) / 12;
+}
+
+struct RenderBlock {
+    std::span<const StreamingBoard::Stereo> input;
+    std::span<StreamingBoard::Stereo> output;
+    std::span<TimedControlEvent> events;
+    std::vector<StreamingBoard::MidiMessage>& reports;
+    PanelState& panel;
+    bool mirrorMono;
+    StreamingBoard::ProcessingMode mode;
+    bool inputClipped = false;
+};
+
+struct Request {
+    RenderBlock* audio{};
+    ProjectState* snapshot{};
+    bool* normalApplication{};
+    bool usePhysicalRouting = false;
+};
+
+struct StopBoard {};
+
+void check(bool valid, const char* message) {
+    if (!valid)
+        throw std::runtime_error(message);
+}
+
+#ifdef _WIN32
+class AudioThreadPriority {
+public:
+    ~AudioThreadPriority() { setRealtime(false); }
+
+    void setRealtime(bool live) {
+        if (live == realtime)
+            return;
+        realtime = live;
+        if (live) {
+            DWORD taskIndex = 0;
+            task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
+        } else if (task) {
+            AvRevertMmThreadCharacteristics(task);
+            task = nullptr;
+        }
+    }
+
+private:
+    HANDLE task = nullptr;
+    bool realtime = false;
+};
+#endif
+
+} // namespace
+
+class StreamingBoard::Worker {
+public:
+    Worker(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
+           std::optional<PowerOn> powerOn, AirRoute defaultAir)
+        : thread([this, image = std::move(image), state, jit, scanPanel, powerOn, defaultAir] {
+            run(*image, state, jit, scanPanel, powerOn, defaultAir);
+        }) {
+        std::unique_lock lock(gate);
+        changed.wait(lock, [&] { return initialized || stopped; });
+        if (error)
+            std::rethrow_exception(error);
+    }
+
+    ~Worker() {
+        {
+            std::scoped_lock lock(gate);
+            stopped = true;
+        }
+        changed.notify_all();
+    }
+
+    void submit(Request request) {
+        std::scoped_lock client(clientGate);
+        std::unique_lock lock(gate);
+        waitIdle(lock);
+        pending = &request;
+        changed.notify_all();
+        waitIdle(lock);
+    }
+
+    void startRender(RenderBuffers& buffers, bool mirrorMono, ProcessingMode mode) {
+        std::scoped_lock client(clientGate);
+        std::unique_lock lock(gate);
+        check(!bufferedBlock, "The previous POD render has not been collected");
+        waitIdle(lock);
+        std::swap(bufferedAudio, buffers);
+        bufferedAudio.reports.clear();
+        bufferedBlock.emplace(RenderBlock{bufferedAudio.input, bufferedAudio.output, bufferedAudio.events,
+                                           bufferedAudio.reports, bufferedPanel, mirrorMono, mode});
+        bufferedRequest.audio = &*bufferedBlock;
+        pending = &bufferedRequest;
+        changed.notify_all();
+    }
+
+    void finishRender(RenderBuffers& buffers, PanelState& panel) {
+        std::scoped_lock client(clientGate);
+        std::unique_lock lock(gate);
+        check(bufferedBlock.has_value(), "No pending POD render");
+        waitIdle(lock);
+        bufferedBlock.reset();
+        std::swap(bufferedAudio, buffers);
+        panel = bufferedPanel;
+    }
+
+    int currentProgram() const { return program.load(std::memory_order_relaxed); }
+    PanelLayout layout;
+    PanelState initialPanel;
+
+private:
+    class BoardClock;
+
+    void waitIdle(std::unique_lock<std::mutex>& lock) {
+        changed.wait(lock, [&] { return !pending || stopped; });
+        if (error)
+            std::rethrow_exception(error);
+        check(!stopped, "The POD board has stopped");
+    }
+
+    Request& nextRequest() {
+        std::unique_lock lock(gate);
+        pending = nullptr;
+        initialized = true;
+        changed.notify_all();
+        changed.wait(lock, [&] { return pending || stopped; });
+        if (stopped)
+            throw StopBoard{};
+        return *pending;
+    }
+
+    void run(std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
+             bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept;
+
+    std::mutex clientGate, gate;
+    std::condition_variable changed;
+    Request* pending = nullptr;
+    std::exception_ptr error;
+    std::atomic<int> program = 1;
+    bool initialized = false, stopped = false;
+    RenderBuffers bufferedAudio;
+    PanelState bufferedPanel;
+    std::optional<RenderBlock> bufferedBlock;
+    Request bufferedRequest;
+    std::jthread thread;
+};
+
+class StreamingBoard::Worker::BoardClock final : public HeadlessArmClock {
+public:
+    BoardClock(Worker& worker, std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
+               bool jit, std::optional<PowerOn> powerOn, AirRoute defaultAir)
+        : HeadlessArmClock(slotTicks), worker(worker),
+          arm(HeadlessArm::NativeDspStartup{}, image, dsp,
+              state ? std::span(state->presetFlash) : std::span<const std::uint8_t>{},
+              state ? std::span(state->globalFlash) : std::span<const std::uint8_t>{},
+              state ? std::span(state->modelFlash) : std::span<const std::uint8_t>{}),
+          context(dsp, false, jit, false, jit ? Dma5Mode::Batch : Dma5Mode::PerWord, true) {
+        ProjectState defaultPanel;
+        defaultPanel.panelAdc[7] = 1023;
+        defaultPanel.route |= 8;
+        const auto* startupPanel = state && powerOn ? &*state : nullptr;
+        if (!state && defaultAir == AirRoute::Direct)
+            startupPanel = &defaultPanel;
+        arm.bootWithSettings(*this, 0, powerOn ? powerOn->buttons : 0, startupPanel);
+        if (state && !powerOn)
+            arm.restoreProjectState(*state);
+        const auto origin = frameBoundary(arm.tick());
+        arm.advance(origin);
+        synchronize(origin);
+        if (!arm.serviceActive())
+            while (arm.nextMidiOutput()) {}
+        audioEnabled = arm.normalAppReady() || arm.serviceActive();
+        worker.layout = arm.panelLayout();
+        worker.initialPanel = arm.panelState();
+    }
+
+    void stream(bool scanPanel) {
+        if (scanPanel)
+            arm.startPanelPolling(UINT64_MAX);
+        exchangeBlock();
+        if (arm.serviceActive())
+            collectMidi();
+        for (;;) {
+            if (arm.dispatchControl(end)) {
+                collectMidi();
+                if (!audioEnabled && arm.normalAppReady()) {
+                    arm.advance(frameBoundary(arm.tick()));
+                    audioEnabled = true;
+                }
+                continue;
+            }
+            if (arm.tick() < end)
+                arm.advance(end);
+            exchangeBlock();
+        }
+    }
+
+    void drainSlots(std::uint64_t until) override {
+        while (nextSlot <= until) {
+            bool first = nextSlot % frameTicks != 0;
+            if (block && first && position == block->input.size())
+                exchangeBlock();
+            // The ARM is waiting through this interval. Keep each slot timestamp
+            // and stop at this host block's last slot before requesting more input.
+            auto count = std::min<std::uint64_t>((until - nextSlot) / slotTicks + 1, slotEvents.size());
+            if (block)
+                count = std::min<std::uint64_t>(count, 2 * (block->input.size() - position) - !first);
+            auto frame = position;
+            auto even = first;
+            for (auto& event : std::span(slotEvents).first(count)) {
+                const auto input = block && even && audioEnabled ? block->input[frame] : Stereo{};
+                event = {dspCycle(nextSlot), Op::slot, input};
+                nextSlot += slotTicks;
+                frame += !even;
+                even = !even;
+            }
+            if (block && frame == block->input.size() && even &&
+                arm.normalAppReady() && arm.load(0x400005c8) == 1)
+                slotEvents[count - 1].data = 1;
+
+            const auto replies = std::span(slotReplies).first(count);
+            context.send(std::span(slotEvents).first(count), replies);
+            const auto mono = block && block->mirrorMono && !arm.stereoOutput();
+            for (const auto& reply : replies) {
+                check(reply.hasPcm == !first, "Unexpected DSP codec slot order");
+                first = !first;
+                if (block && reply.hasPcm) {
+                    auto pcm = audioEnabled ? reply.pcm : Stereo{};
+                    if (mono)
+                        pcm[1] = pcm[0];
+                    block->output[position++] = pcm;
+                    block->inputClipped = reply.value != 0;
+                }
+            }
+        }
+    }
+
+    void synchronize(std::uint64_t tick) override { send(tick, Op::probe); }
+    bool ready(std::uint64_t tick) override { return send(tick, Op::ready).value != 0; }
+    void resetDsp(std::uint64_t tick, bool asserted) override { send(tick, Op::reset, {}, asserted); }
+
+    void startWord(std::uint64_t tick) override {
+        outgoing = send(tick, Op::start).value;
+        incoming = 0;
+        byteIndex = 0;
+    }
+
+    std::uint8_t finishByte(std::uint64_t tick, std::uint8_t byte) override {
+        const auto reply = static_cast<std::uint8_t>(outgoing >> (16 - 8 * byteIndex));
+        incoming = (incoming << 8) | byte;
+        if (++byteIndex == 3)
+            send(tick, Op::word, {}, incoming);
+        return reply;
+    }
+
+private:
+    Timeline::Reply send(std::uint64_t tick, Op operation, Stereo input = {}, std::uint32_t data = 0) {
+        return context.send({dspCycle(tick), operation, input, data});
+    }
+
+    void exchangeBlock() {
+        check(!block || position == block->output.size(), "Incomplete POD audio block");
+        if (block) {
+            block->panel = arm.panelState();
+            block->panel.inputClipped = block->inputClipped;
+        }
+        worker.program.store(arm.currentProgram(), std::memory_order_relaxed);
+        block = nullptr;
+        for (;;) {
+            auto& request = worker.nextRequest();
+            if (request.snapshot) {
+                *request.snapshot = arm.projectState();
+                const auto normal = arm.normalAppReady() && !arm.serviceActive() && !arm.cabinetTuningActive();
+                if (request.normalApplication)
+                    *request.normalApplication = normal;
+                if (request.usePhysicalRouting || !normal) {
+                    // Special startup modes can hold the audio routing in a different state from the switches.
+                    const auto panel = arm.panelState();
+                    request.snapshot->panelAdc[7] = panel.adc[7];
+                    request.snapshot->route = 4 | (panel.digital & 2) | (panel.adc[7] >= 512 ? 8 : 0);
+                }
+                continue;
+            }
+            block = request.audio;
+#ifdef _WIN32
+            // The host's audio callback waits for this thread to complete the block.
+            audioPriority.setRealtime(block->mode == ProcessingMode::Realtime);
+#endif
+            break;
+        }
+        position = 0;
+        origin = nextSlot - slotTicks;
+        end = origin + block->input.size() * frameTicks;
+        for (auto& event : block->events) {
+            event.arrival = origin + event.arrival * frameTicks;
+            if (event.midiChannel == localMidiChannel)
+                event.midiChannel = arm.midiReceiveChannel();
+            arm.queueControl(std::move(event));
+        }
+    }
+
+    void collectMidi() {
+        const auto frame = std::min<std::uint64_t>((std::max(origin, arm.tick()) - origin) / frameTicks,
+                                                   block->output.size() - 1);
+        while (const auto message = arm.nextMidiOutput()) {
+            const auto bytes = std::span(message->bytes).first(message->size);
+            if (bytes.empty())
+                continue;
+            if (bytes.front() == 0xf0 || !sysex.empty()) {
+                sysex.insert(sysex.end(), bytes.begin(), bytes.end());
+                if (sysex.back() == 0xf7)
+                    block->reports.push_back({static_cast<std::size_t>(frame), std::exchange(sysex, {})});
+            } else {
+                block->reports.push_back({static_cast<std::size_t>(frame), {bytes.begin(), bytes.end()}});
+            }
+        }
+    }
+
+    Worker& worker;
+    HeadlessDsp dsp;
+    HeadlessArm arm;
+    DspContext context;
+#ifdef _WIN32
+    AudioThreadPriority audioPriority;
+#endif
+    static constexpr std::size_t slotsPerBatch = 256;
+    std::array<Timeline::Event, slotsPerBatch> slotEvents;
+    std::array<Timeline::Reply, slotsPerBatch> slotReplies;
+    RenderBlock* block = nullptr;
+    std::size_t position = 0;
+    std::uint64_t origin = 0, end = 0;
+    std::uint32_t incoming = 0, outgoing = 0;
+    unsigned byteIndex = 0;
+    bool audioEnabled = false;
+    std::vector<std::uint8_t> sysex;
+};
+
+void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
+                                 bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept {
+    try {
+        BoardClock clock{*this, image, state, jit, powerOn, defaultAir};
+        clock.stream(scanPanel);
+    } catch (const StopBoard&) {
+        return;
+    } catch (...) {
+        {
+            std::scoped_lock lock(gate);
+            error = std::current_exception();
+            stopped = true;
+        }
+        changed.notify_all();
+    }
+}
+
+StreamingBoard::StreamingBoard(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
+                               std::optional<PowerOn> powerOn, AirRoute defaultAir)
+    : worker(std::make_unique<Worker>(std::move(image), state, jit, scanPanel, powerOn, defaultAir)),
+      lastPanel(worker->initialPanel) {}
+
+StreamingBoard::~StreamingBoard() = default;
+
+void StreamingBoard::render(std::span<const Stereo> input, std::span<Stereo> output,
+                            std::span<TimedControlEvent> events, std::vector<MidiMessage>& reports, bool mirrorMono,
+                            ProcessingMode mode) {
+    check(input.size() == output.size() && !input.empty(), "Invalid POD audio block size");
+    check(std::ranges::all_of(events, [&](const auto& event) { return event.arrival < input.size(); }),
+          "MIDI event outside the POD audio block");
+    reports.clear();
+    RenderBlock block{input, output, events, reports, lastPanel, mirrorMono, mode};
+    worker->submit({&block, nullptr});
+}
+
+void StreamingBoard::startRender(RenderBuffers& buffers, bool mirrorMono, ProcessingMode mode) {
+    check(buffers.input.size() == buffers.output.size() && !buffers.input.empty(), "Invalid POD audio block size");
+    check(std::ranges::all_of(buffers.events, [&](const auto& event) { return event.arrival < buffers.input.size(); }),
+          "MIDI event outside the POD audio block");
+    worker->startRender(buffers, mirrorMono, mode);
+}
+
+void StreamingBoard::finishRender(RenderBuffers& buffers) {
+    worker->finishRender(buffers, lastPanel);
+}
+
+ProjectState StreamingBoard::projectState(bool* normalApplication, bool usePhysicalRouting) {
+    ProjectState result;
+    worker->submit({nullptr, &result, normalApplication, usePhysicalRouting});
+    return result;
+}
+
+int StreamingBoard::currentProgram() const { return worker->currentProgram(); }
+const PanelLayout& StreamingBoard::panelLayout() const { return worker->layout; }
+
+} // namespace pod
