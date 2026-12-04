@@ -48,7 +48,7 @@ cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
 ## Install and load the firmware
 
 1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured search path. Rescan the VST3 directories and insert **The K-Bean** on a guitar track.
-2. Download the original firmware for the FBV-compatible POD 2.0 from Line 6. Select **Get Download** under **Version 2.54** and sign in to your Line 6 account when prompted. The expected MPF is 82,150 bytes. Its SHA-256 is `b5b2fd40a79fdc53cdf417617f2afecf0f8f91adb4fdbe4614728d4bc166f0df`. Keep your copy in a stable local directory. [Official Line 6 firmware downloads](https://line6.com/software/index.html?hardware=POD+2.0&name=Flash+Memory&os=All&submit_form=set).
+2. The original **2.54 firmware** for the FBV-compatible POD 2.0 is available from the official Line 6 website. The expected MPF is 82,150 bytes. Its SHA-256 is `b5b2fd40a79fdc53cdf417617f2afecf0f8f91adb4fdbe4614728d4bc166f0df`. Keep your copy in a stable local directory.
 3. Open the plug-in editor and click **Locate firmware…**. Select the MPF. The editor shows **Firmware OK · 2.54** after validation. The plug-in extracts what it needs in memory and remembers your local path. Use the same button to locate a different copy if you move it. Output stays silent while the firmware is unavailable.
 
 ## Play and edit
