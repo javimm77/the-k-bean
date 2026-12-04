@@ -14,6 +14,11 @@
 #endif
 #include <windows.h>
 #include <avrt.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+#include <pthread.h>
 #endif
 
 namespace pod {
@@ -369,6 +374,16 @@ private:
 
 void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
                                  bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept {
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    mach_timebase_info_data_t tb{};
+    if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.numer != 0) {
+        const auto toAbs = [&](uint64_t ns) { return static_cast<uint32_t>((ns * tb.denom) / tb.numer); };
+        thread_time_constraint_policy_data_t p{toAbs(2'900'000), toAbs(2'000'000), toAbs(2'700'000), 1};
+        thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY,
+                          reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    }
+#endif
     try {
         BoardClock clock{*this, image, state, jit, powerOn, defaultAir};
         clock.stream(scanPanel);

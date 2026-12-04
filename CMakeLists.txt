@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(TheKBean VERSION 1.0.0 LANGUAGES C CXX)
 
-if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Darwin)$")
     message(FATAL_ERROR "The K-Bean supports Linux and Windows")
 endif()
 
@@ -35,8 +35,16 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 add_subdirectory(plugin)
 
-if(MSVC)
+if(APPLE)
+    add_compile_options(-fsigned-char)
+endif()
+
+if(APPLE)
+    add_compile_options(-fsigned-char)
+endif()
+
+if(MSVC OR APPLE)
     # Let the Release linker optimize the board, scheduler and emulator together.
-    set_property(TARGET pod_mode1_board pod_headless_board pod_plugin_engine
+    set_property(TARGET dsp56kEmu pod_mode1_board pod_headless_board pod_plugin_engine
         PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 endif()
