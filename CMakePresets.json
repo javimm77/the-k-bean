@@ -10,6 +10,17 @@
       "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}
     },
     {
+      "name": "macos",
+      "displayName": "macOS Release",
+      "binaryDir": "${sourceDir}/build/vst3-macos",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin"},
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG"
+      }
+    },
+    {
       "name": "vs2026",
       "displayName": "Visual Studio 2026 x64",
       "generator": "Visual Studio 18 2026",
@@ -27,6 +38,7 @@
   ],
   "buildPresets": [
     {"name": "linux", "configurePreset": "linux"},
+    {"name": "macos", "configurePreset": "macos"},
     {"name": "vs2026-release", "configurePreset": "vs2026", "configuration": "Release"},
     {"name": "vs2022-release", "configurePreset": "vs2022", "configuration": "Release"}
   ]

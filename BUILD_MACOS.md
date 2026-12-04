@@ -52,3 +52,15 @@ Rescan VST3 plugins in your DAW to load **The K-Bean**.
 - **AArch64 Fiber Switching (`engine/dsp_context.cpp`):** Replaces deprecated `ucontext` (`makecontext`/`swapcontext`) with a native 16-byte-aligned AAPCS64 assembly context switch.
 - **ARM64 Bounded JIT (`engine/mode1_jit.cpp`):** Enables `dsp56kEmu`'s `HAVE_ARM64` backend for real-time performance on heavy amp + effects chains.
 - **Real-Time Audio Scheduling (`plugin/StreamingBoard.cpp`):** Configures `QOS_CLASS_USER_INTERACTIVE` and Mach `THREAD_TIME_CONSTRAINT_POLICY` on the DSP worker thread.
+
+## Audio Unit (AU) for Logic Pro & GarageBand
+
+macOS builds also generate a native Audio Unit (`The K-Bean.component`) alongside the VST3:
+
+```bash
+cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU --parallel 4
+
+mkdir -p ~/Library/Audio/Plug-Ins/Components/
+cp -R "build/vst3-macos/plugin/TheKBean_artefacts/Release/AU/The K-Bean.component" ~/Library/Audio/Plug-Ins/Components/
+codesign --force --deep --sign - ~/Library/Audio/Plug-Ins/Components/"The K-Bean.component"
+```

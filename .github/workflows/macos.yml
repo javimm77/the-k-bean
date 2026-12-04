@@ -1,0 +1,23 @@
+name: macOS Build
+
+on:
+  push:
+    branches: [macos-support]
+  pull_request:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (macOS Preset)
+        run: cmake --preset macos -DBUILD_TESTING=OFF
+
+      - name: Build VST3 & AU
+        run: cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU --parallel 4
+
+      - name: Verify Plugin Bundles
+        run: |
+          test -d "build/vst3-macos/plugin/TheKBean_artefacts/Release/VST3/The K-Bean.vst3"
+          test -d "build/vst3-macos/plugin/TheKBean_artefacts/Release/AU/The K-Bean.component"
