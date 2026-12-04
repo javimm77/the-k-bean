@@ -25,6 +25,8 @@ Download and extract the ZIP for your platform, then follow the [installation an
 
 The [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0) lists the platform requirements, checksums and source. Both builds require your local firmware 2.54 MPF.
 
+**macOS.** Support is on hold until we have access to a Mac to build and test the plug-in. If you have a Mac and would like to help with either, please get in touch with the maintainer by opening an issue. [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
+
 ## Build from source
 
 From the source directory, run the commands for your platform. CMake downloads the pinned dependencies during configure. The [build guide](BUILDING.md) covers the prerequisites, Visual Studio solutions, output paths and [manual dependency setup](BUILDING.md#manual-dependency-setup) if the automatic downloads fail.
