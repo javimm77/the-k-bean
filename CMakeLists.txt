@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TheKBean VERSION 0.1.0 LANGUAGES C CXX)
+project(TheKBean VERSION 1.0.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
     message(FATAL_ERROR "The K-Bean supports Linux and Windows")

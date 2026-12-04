@@ -16,6 +16,15 @@ The original firmware supplies the amp models, cabinets, effects and factory pre
 
 The physical FBV pedalboard and its connector protocol are outside the plug-in's scope. Use DAW MIDI for external control. The original analog input and output circuitry is also outside the emulation boundary. Your audio interface provides the guitar input. The first version uses the compact editor shown above. A selectable view based on the hardware panel is planned separately.
 
+## Download
+
+Download and extract the ZIP for your platform, then follow the [installation and firmware steps](#install-and-load-the-firmware).
+
+- [The K-Bean 1.0 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.0.0/The-K-Bean-1.0.0-windows-x86_64.zip)
+- [The K-Bean 1.0 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.0.0/The-K-Bean-1.0.0-linux-x86_64.zip)
+
+The [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0) lists the platform requirements, checksums and source. Both builds require your local firmware 2.54 MPF.
+
 ## Build from source
 
 From the source directory, run the commands for your platform. CMake downloads the pinned dependencies during configure. The [build guide](BUILDING.md) covers the prerequisites, Visual Studio solutions, output paths and [manual dependency setup](BUILDING.md#manual-dependency-setup) if the automatic downloads fail.
@@ -36,7 +45,7 @@ cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
 
 ## Install and load the firmware
 
-1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured search path. Rescan the VST3 directories and insert **The K-Bean** on a guitar track. For a build from source, see [Building The K-Bean](BUILDING.md).
+1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured search path. Rescan the VST3 directories and insert **The K-Bean** on a guitar track.
 2. Obtain the Line 6 firmware update file for the FBV-compatible POD 2.0, version **2.54**. The expected MPF is 82,150 bytes. Its SHA-256 is `b5b2fd40a79fdc53cdf417617f2afecf0f8f91adb4fdbe4614728d4bc166f0df`. Keep your copy in a stable local directory.
 3. Open the plug-in editor and click **Locate firmware…**. Select the MPF. The editor shows **Firmware OK · 2.54** after validation. The plug-in extracts what it needs in memory and remembers your local path. Use the same button to locate a different copy if you move it. Output stays silent while the firmware is unavailable.
 
