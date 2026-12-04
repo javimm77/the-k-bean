@@ -16,8 +16,8 @@
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin"},
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
-        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG"
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0"
       }
     },
     {

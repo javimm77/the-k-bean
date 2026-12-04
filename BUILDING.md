@@ -1,6 +1,6 @@
 # Building The K-Bean
 
-The source builds a Release VST3 bundle on Linux, Windows x86-64, and macOS Apple Silicon (plus an Audio Unit `.component` on macOS). The first CMake configure downloads pinned JUCE and DSP56300 source revisions and the AsmJit submodule. JUCE supplies the VST3 SDK and the zlib implementation used by the firmware loader. The firmware is needed when running the plug-in.
+The source builds a Release VST3 bundle on Linux and Windows x86-64. The experimental Apple Silicon port builds VST3 and Audio Unit plug-ins. The first CMake configure downloads pinned JUCE and DSP56300 source revisions and the AsmJit submodule. JUCE supplies the VST3 SDK and the zlib implementation used by the firmware loader. The firmware is needed when running the plug-in.
 
 ## Linux
 
@@ -18,7 +18,7 @@ The bundle is at `build/vst3-linux/plugin/TheKBean_artefacts/Release/VST3/The K-
 
 ## macOS (Apple Silicon)
 
-Install Xcode Command Line Tools and CMake, then run the preset build commands from your cloned source directory. See [BUILD_MACOS.md](BUILD_MACOS.md) for SDK paths and troubleshooting.
+Install Xcode Command Line Tools and CMake, then follow the [macOS build and installation guide](BUILD_MACOS.md).
 
 ## Windows
 
@@ -72,7 +72,5 @@ cmake --preset vs2026 -DBUILD_TESTING=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON `
   "-DDSP56300_SOURCE_DIR=$PWD/build/deps/dsp56300"
 cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
 ```
-
-**macOS** (Offline build flags available)
 
 For Visual Studio 2022 substitute the `vs2022` and `vs2022-release` presets. If you placed the dependencies elsewhere, point the two source-directory options to those absolute paths.

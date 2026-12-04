@@ -1,66 +1,37 @@
-# Building The K-Bean on macOS (Apple Silicon)
+# Building The K-Bean on macOS
 
-## Prerequisites
+The experimental macOS preset targets Apple Silicon and macOS 15 or newer. It builds both VST3 and Audio Unit (AUv2) plug-ins. The Apple Silicon port was contributed by Jt Chiodi.
 
-1. **Xcode Command Line Tools:**
-   ```bash
-   xcode-select --install
-   ```
-   *(If you hit `'algorithm' file not found` after a macOS update, reset or symlink your SDK C++ headers:)*
-   ```bash
-   sudo mkdir -p /Library/Developer/CommandLineTools/usr/include
-   sudo ln -s /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++ /Library/Developer/CommandLineTools/usr/include/c++
-   ```
-2. **CMake 3.22+:**
-   ```bash
-   brew install cmake
-   ```
+## Build
 
-## Build Steps
+Install the Xcode Command Line Tools and CMake 3.22 or newer. Run the following from the source directory.
 
-### Option A: Online Build (Fetches JUCE & dsp56300 Automatically)
-```bash
+```sh
 cmake --preset macos -DBUILD_TESTING=OFF
-cmake --build --preset macos --target TheKBean_VST3 --parallel 4
+cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU --parallel 3
 ```
 
-### Option B: Offline Build (Using Pre-Populated `build/deps/`)
-```bash
-cmake --preset macos -DBUILD_TESTING=OFF \
-  -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
-  -DFETCHCONTENT_SOURCE_DIR_JUCE="\$PWD/build/deps/juce" \
-  -DDSP56300_SOURCE_DIR="\$PWD/build/deps/dsp56300"
+To use locally downloaded dependencies, follow the [manual dependency setup](BUILDING.md#manual-dependency-setup) and configure as follows. Use the same build command.
 
-cmake --build --preset macos --target TheKBean_VST3 --parallel 4
+```sh
+cmake --preset macos -DBUILD_TESTING=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+  "-DFETCHCONTENT_SOURCE_DIR_JUCE=$PWD/build/deps/juce" \
+  "-DDSP56300_SOURCE_DIR=$PWD/build/deps/dsp56300"
 ```
 
-*(Optional: For maximum single-machine performance on your specific Apple Silicon chip, append `-DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -mcpu=native"` to the configure step.)*
+## Install the plug-in
 
-## Install & Ad-Hoc Sign the VST3 Plugin
+Copy the complete bundle for the format your DAW uses. The builds are in these directories under `build/vst3-macos/plugin/TheKBean_artefacts/Release/`.
 
-Copy the compiled VST3 bundle to your user Plug-Ins folder and sign it so macOS Gatekeeper allows your DAW to load it:
+| Bundle | Build subdirectory | Install directory |
+| --- | --- | --- |
+| `The K-Bean.vst3` | `VST3/` | `~/Library/Audio/Plug-Ins/VST3/` |
+| `The K-Bean.component` | `AU/` | `~/Library/Audio/Plug-Ins/Components/` |
 
-```bash
-mkdir -p ~/Library/Audio/Plug-Ins/VST3/
-cp -R "build/vst3-macos/plugin/TheKBean_artefacts/Release/VST3/The K-Bean.vst3" ~/Library/Audio/Plug-Ins/VST3/
-codesign --force --deep --sign - ~/Library/Audio/Plug-Ins/VST3/"The K-Bean.vst3"
-```
+Rescan the plug-ins in your DAW and select your local firmware 2.54 MPF using **Locate firmware…**. Preview downloads use an ad-hoc signature. Gatekeeper can block downloaded bundles pending Developer ID signing and notarization. Building locally is another way to try the port. [Apple's distribution documentation](https://developer.apple.com/macos/distribution/).
 
-Rescan VST3 plugins in your DAW to load **The K-Bean**.
+## Run the macOS workflow
 
-## macOS Port Notes
-- **AArch64 Fiber Switching (`engine/dsp_context.cpp`):** Replaces deprecated `ucontext` (`makecontext`/`swapcontext`) with a native 16-byte-aligned AAPCS64 assembly context switch.
-- **ARM64 Bounded JIT (`engine/mode1_jit.cpp`):** Enables `dsp56kEmu`'s `HAVE_ARM64` backend for real-time performance on heavy amp + effects chains.
-- **Real-Time Audio Scheduling (`plugin/StreamingBoard.cpp`):** Configures `QOS_CLASS_USER_INTERACTIVE` and Mach `THREAD_TIME_CONSTRAINT_POLICY` on the DSP worker thread.
+In the GitHub repository, open **Actions**, select **macOS Build**, and click **Run workflow**. After a successful run the bundle ZIP appears under **Artifacts** on the run page. From the command line, run `gh workflow run macos.yml --repo javimm77/the-k-bean --ref main`.
 
-## Audio Unit (AU) for Logic Pro & GarageBand
-
-macOS builds also generate a native Audio Unit (`The K-Bean.component`) alongside the VST3:
-
-```bash
-cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU --parallel 4
-
-mkdir -p ~/Library/Audio/Plug-Ins/Components/
-cp -R "build/vst3-macos/plugin/TheKBean_artefacts/Release/AU/The K-Bean.component" ~/Library/Audio/Plug-Ins/Components/
-codesign --force --deep --sign - ~/Library/Audio/Plug-Ins/Components/"The K-Bean.component"
-```
+The workflow checks the arm64 architecture and signatures of both bundles and runs Apple's Audio Unit validator with the firmware absent. For a test with sound, supply your local firmware and try playback, MIDI changes and session recall in your DAW.

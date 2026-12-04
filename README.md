@@ -1,6 +1,6 @@
 # The K-Bean
 
-The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor as a VST3 plug-in for Windows, Linux x86-64, and macOS Apple Silicon (with Audio Unit support on macOS). It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
+The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor as a VST3 plug-in for Windows and Linux x86-64. An experimental port builds both VST3 and Audio Unit on macOS for Apple Silicon. The plug-in targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
 ![The K-Bean editor in Visual mode with factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-editor.png)
 
@@ -25,7 +25,7 @@ Download and extract the ZIP for your platform, then follow the [installation an
 
 The [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0) lists the platform requirements, checksums and source. Both builds require your local firmware 2.54 MPF.
 
-**macOS.** Support is on hold until we have access to a Mac to build and test the plug-in. If you have a Mac and would like to help with either, please get in touch with the maintainer by opening an issue. [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
+**macOS on Apple Silicon.** The VST3 and Audio Unit port is experimental. If you can test it in a DAW, please report the DAW version and macOS version. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
 
 ## Build from source
 
@@ -47,7 +47,7 @@ cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
 
 ## Install and load the firmware
 
-1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured. On macOS, copy the VST3 or AU bundle to `~/Library/Audio/Plug-Ins/` and ad-hoc sign it with `codesign`. search path. Rescan the VST3 directories and insert **The K-Bean** on a guitar track.
+1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured search path. For macOS, see the [VST3 and Audio Unit install paths](BUILD_MACOS.md#install-the-plug-in). Rescan your plug-ins and insert **The K-Bean** on a guitar track.
 2. The original **2.54 firmware** for the FBV-compatible POD 2.0 is available from the official Line 6 website. The expected MPF is 82,150 bytes. Its SHA-256 is `b5b2fd40a79fdc53cdf417617f2afecf0f8f91adb4fdbe4614728d4bc166f0df`. Keep your copy in a stable local directory.
 3. Open the plug-in editor and click **Locate firmware…**. Select the MPF. The editor shows **Firmware OK · 2.54** after validation. The plug-in extracts what it needs in memory and remembers your local path. Use the same button to locate a different copy if you move it. Output stays silent while the firmware is unavailable.
 
