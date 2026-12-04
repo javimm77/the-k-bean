@@ -81,4 +81,6 @@ Route MIDI to the same instance as the guitar audio and match its receive channe
 
 Some DAWs label programs starting at 1 even though the MIDI data byte starts at 0. For the other controller assignments use the POD 2.0 FBV section of the [Line 6 MIDI Controller Reference](https://line6.com/data/6/0a060b316ac34f0593546810e/application/pdf/MIDI%20Continuous%20Controller%20Reference%20-%20English%20%28%20Rev%20F%20%29.pdf#page=37).
 
-The K-Bean is an independent project. Line 6 and POD identify compatible firmware and device controls. The original firmware is supplied by the user. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the software dependencies.
+## License
+
+The K-Bean's own source code is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). This includes the project's code at the `v1.0.0` tag. The original firmware is supplied by the user. The K-Bean is an independent project. Line 6 and POD identify compatible firmware and device controls. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
