@@ -1,6 +1,38 @@
 # The K-Bean
 
-The K-Bean is a guitar amp, cabinet and effects plug-in for VST3 hosts on Windows and Linux x86-64. It runs the original DSP program at 31,250 Hz with a C++ controller and converts between that rate and the host's session rate.
+The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor as a VST3 plug-in for Windows and Linux x86-64. It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
+
+![The K-Bean editor in Visual mode with factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-editor.png)
+
+## How it works
+
+- The DSP56300 emulator models the original DSP56364 chip and runs its original firmware. AsmJit supports recompilation of selected DSP instruction sequences to host code. The digital signal path operates on 24-bit samples at the device's native 31,250 Hz rate, with resampling at the DAW boundary. [DSP56300 emulator](https://github.com/dsp56300/dsp56300) · [AsmJit](https://github.com/dsp56300/asmjit).
+- Native C++ reimplements the behavior of the original LPC2210 ARM controller. It handles the panel, MIDI, preset storage and the timing of messages to the DSP. Unicorn served as the development reference for comparing the C++ controller against the original ARM firmware. [Unicorn](https://www.unicorn-engine.org/).
+- JUCE provides the plug-in wrapper and compact editor. Its source tree includes the Steinberg VST3 SDK and the zlib implementation used to read the firmware container. [JUCE](https://github.com/juce-framework/JUCE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
+
+## What this version covers
+
+The original firmware supplies the amp models, cabinets, effects and factory presets. You can use all 36 preset slots, select Manual mode, set Tap tempo, tune your guitar, switch A.I.R. between Direct and Amp, and edit parameters over DAW MIDI. The plug-in adds input and output trim and saves the active tone and control settings with the DAW project.
+
+The physical FBV pedalboard and its connector protocol are outside the plug-in's scope. Use DAW MIDI for external control. The original analog input and output circuitry is also outside the emulation boundary. Your audio interface provides the guitar input. The first version uses the compact editor shown above. A selectable view based on the hardware panel is planned separately.
+
+## Build from source
+
+From the source directory, run the commands for your platform. CMake downloads the pinned dependencies during configure. The [build guide](BUILDING.md) covers the prerequisites, Visual Studio solutions, output paths and [manual dependency setup](BUILDING.md#manual-dependency-setup) if the automatic downloads fail.
+
+**Linux**
+
+```sh
+cmake --preset linux -DBUILD_TESTING=OFF
+cmake --build --preset linux --target TheKBean_VST3 --parallel 4
+```
+
+**Windows with Visual Studio 2026**
+
+```powershell
+cmake --preset vs2026 -DBUILD_TESTING=OFF
+cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
+```
 
 ## Install and load the firmware
 
