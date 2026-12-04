@@ -94,19 +94,18 @@ public:
         : thread([this, image = std::move(image), state, jit, scanPanel, powerOn, defaultAir] {
             run(*image, state, jit, scanPanel, powerOn, defaultAir);
         }) {
-        std::unique_lock lock(gate);
-        changed.wait(lock, [&] { return initialized || stopped; });
-        if (error)
-            std::rethrow_exception(error);
+        try {
+            std::unique_lock lock(gate);
+            changed.wait(lock, [&] { return initialized || stopped; });
+            if (error)
+                std::rethrow_exception(error);
+        } catch (...) {
+            stop();
+            throw;
+        }
     }
 
-    ~Worker() {
-        {
-            std::scoped_lock lock(gate);
-            stopped = true;
-        }
-        changed.notify_all();
-    }
+    ~Worker() { stop(); }
 
     void submit(Request request) {
         std::scoped_lock client(clientGate);
@@ -148,6 +147,15 @@ public:
 private:
     class BoardClock;
 
+    void stop() {
+        {
+            std::scoped_lock lock(gate);
+            stopped = true;
+        }
+        changed.notify_all();
+        thread.join();
+    }
+
     void waitIdle(std::unique_lock<std::mutex>& lock) {
         changed.wait(lock, [&] { return !pending || stopped; });
         if (error)
@@ -179,7 +187,7 @@ private:
     PanelState bufferedPanel;
     std::optional<RenderBlock> bufferedBlock;
     Request bufferedRequest;
-    std::jthread thread;
+    std::thread thread;
 };
 
 class StreamingBoard::Worker::BoardClock final : public HeadlessArmClock {
