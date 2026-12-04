@@ -1,6 +1,6 @@
 # The K-Bean
 
-The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor as a VST3 plug-in for Windows and Linux x86-64. It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
+The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor as a VST3 plug-in for Windows, Linux x86-64, and macOS Apple Silicon (with Audio Unit support on macOS). It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
 ![The K-Bean editor in Visual mode with factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-editor.png)
 
@@ -47,7 +47,7 @@ cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
 
 ## Install and load the firmware
 
-1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured search path. Rescan the VST3 directories and insert **The K-Bean** on a guitar track.
+1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured. On macOS, copy the VST3 or AU bundle to `~/Library/Audio/Plug-Ins/` and ad-hoc sign it with `codesign`. search path. Rescan the VST3 directories and insert **The K-Bean** on a guitar track.
 2. The original **2.54 firmware** for the FBV-compatible POD 2.0 is available from the official Line 6 website. The expected MPF is 82,150 bytes. Its SHA-256 is `b5b2fd40a79fdc53cdf417617f2afecf0f8f91adb4fdbe4614728d4bc166f0df`. Keep your copy in a stable local directory.
 3. Open the plug-in editor and click **Locate firmware…**. Select the MPF. The editor shows **Firmware OK · 2.54** after validation. The plug-in extracts what it needs in memory and remembers your local path. Use the same button to locate a different copy if you move it. Output stays silent while the firmware is unavailable.
 
