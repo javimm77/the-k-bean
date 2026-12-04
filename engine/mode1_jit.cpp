@@ -52,7 +52,7 @@ constexpr Span spans[]{
 } // namespace
 
 Mode1Jit::Mode1Jit(DSP& dsp) : dsp(dsp), firstInstruction(dsp.getInstructionCounter()) {
-#if defined(HAVE_X86_64) && defined(DSP56K_FORCE_INTERPRETER)
+#if (defined(HAVE_X86_64) || defined(HAVE_ARM64)) && defined(DSP56K_FORCE_INTERPRETER)
     for (const auto& [start, end] : spans) {
         auto& block = blocks[start];
         block.end = end;

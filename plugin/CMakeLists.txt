@@ -6,6 +6,11 @@ if(WIN32)
     target_link_libraries(pod_plugin_engine PRIVATE avrt)
 endif()
 
+set(THEKBEAN_FORMATS VST3)
+if(APPLE)
+    list(APPEND THEKBEAN_FORMATS AU)
+endif()
+
 juce_add_plugin(TheKBean
     COMPANY_NAME "The K-Bean Project"
     BUNDLE_ID org.thekbean.plugin
@@ -13,7 +18,7 @@ juce_add_plugin(TheKBean
     PLUGIN_MANUFACTURER_CODE PodF
     PLUGIN_CODE Mot2
     PRODUCT_NAME "The K-Bean"
-    FORMATS VST3
+    FORMATS ${THEKBEAN_FORMATS}
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
