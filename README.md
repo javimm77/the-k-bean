@@ -25,7 +25,7 @@ Download and extract the ZIP for your platform, then follow the [installation an
 
 The [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0) lists the platform requirements, checksums and source. Both builds require your local firmware 2.54 MPF.
 
-**macOS on Apple Silicon.** The VST3 and Audio Unit port is experimental. If you can test it in a DAW, please report the DAW version and macOS version. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
+**macOS on Apple Silicon.** The experimental download includes VST3 and Audio Unit for macOS 15 or newer. If you can test it in a DAW, please report the DAW version and macOS version. [Download the macOS preview](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0-macos-preview.1) · [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
 
 ## Build from source
 
