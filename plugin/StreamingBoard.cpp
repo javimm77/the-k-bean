@@ -19,6 +19,8 @@
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
 #include <pthread.h>
+#include <CoreAudio/CoreAudio.h>
+#include <os/workgroup.h>
 #endif
 
 namespace pod {
@@ -82,6 +84,47 @@ public:
 private:
     HANDLE task = nullptr;
     bool realtime = false;
+};
+#elif defined(__APPLE__)
+// Join the default output device's audio workgroup so the scheduler places the
+// DSP worker alongside the host's I/O thread (performance cores, shared
+// deadline) instead of treating it as an unrelated thread.
+class AudioWorkgroupMembership {
+public:
+    AudioWorkgroupMembership() {
+        AudioObjectPropertyAddress address{kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        AudioObjectID device = kAudioObjectUnknown;
+        UInt32 size = sizeof(device);
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr ||
+            device == kAudioObjectUnknown)
+            return;
+        address = {kAudioDevicePropertyIOThreadOSWorkgroup, kAudioObjectPropertyScopeGlobal,
+                   kAudioObjectPropertyElementMain};
+        os_workgroup_t group = nullptr;
+        size = sizeof(group);
+        if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &group) != noErr || !group)
+            return;
+        if (os_workgroup_join(group, &token) == 0) {
+            workgroup = group;
+            joined = true;
+        }
+    }
+
+    ~AudioWorkgroupMembership() {
+        if (joined)
+            os_workgroup_leave(workgroup, &token);
+        if (workgroup)
+            os_release(workgroup);
+    }
+
+    AudioWorkgroupMembership(const AudioWorkgroupMembership&) = delete;
+    AudioWorkgroupMembership& operator=(const AudioWorkgroupMembership&) = delete;
+
+private:
+    os_workgroup_t workgroup = nullptr;
+    os_workgroup_join_token_s token{};
+    bool joined = false;
 };
 #endif
 
@@ -391,6 +434,8 @@ void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std:
         thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY,
                           reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
     }
+    // Declared after the policy so it is left before the thread exits.
+    AudioWorkgroupMembership workgroup;
 #endif
     try {
         BoardClock clock{*this, image, state, jit, powerOn, defaultAir};

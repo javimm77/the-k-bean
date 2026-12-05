@@ -4,6 +4,8 @@ target_compile_definitions(pod_plugin_engine PRIVATE JUCE_USE_CURL=0)
 target_link_libraries(pod_plugin_engine PUBLIC pod_headless_board PRIVATE juce::juce_cryptography)
 if(WIN32)
     target_link_libraries(pod_plugin_engine PRIVATE avrt)
+elseif(APPLE)
+    target_link_libraries(pod_plugin_engine PRIVATE "-framework CoreAudio")
 endif()
 
 set(THEKBEAN_FORMATS VST3)
