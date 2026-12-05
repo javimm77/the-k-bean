@@ -33,6 +33,6 @@ add_library(pod_headless_board STATIC EXCLUDE_FROM_ALL
     recall_amplifier.cpp
     recall_effects.cpp)
 target_link_libraries(pod_headless_board PUBLIC pod_mode1_board)
-if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(pod_headless_board PRIVATE dsp_context.cpp)
 endif()

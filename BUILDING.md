@@ -1,6 +1,6 @@
 # Building The K-Bean
 
-The source builds a Release VST3 bundle on Linux and Windows x86-64. The first CMake configure downloads pinned JUCE and DSP56300 source revisions and the AsmJit submodule. JUCE supplies the VST3 SDK and the zlib implementation used by the firmware loader. The firmware is needed when running the plug-in.
+The source builds a Release VST3 bundle on Linux and Windows x86-64. The experimental Apple Silicon port builds VST3 and Audio Unit plug-ins. The first CMake configure downloads pinned JUCE and DSP56300 source revisions and the AsmJit submodule. JUCE supplies the VST3 SDK and the zlib implementation used by the firmware loader. The firmware is needed when running the plug-in.
 
 ## Linux
 
@@ -15,6 +15,10 @@ cmake --build --preset linux --target TheKBean_VST3 --parallel 4
 ```
 
 The bundle is at `build/vst3-linux/plugin/TheKBean_artefacts/Release/VST3/The K-Bean.vst3`.
+
+## macOS (Apple Silicon)
+
+Install Xcode Command Line Tools and CMake, then follow the [macOS build and installation guide](BUILD_MACOS.md).
 
 ## Windows
 

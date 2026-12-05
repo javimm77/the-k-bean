@@ -1,0 +1,84 @@
+name: macOS Build
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Configure (macOS Preset)
+        run: cmake --preset macos -DBUILD_TESTING=OFF
+
+      - name: Build VST3 & AU
+        run: cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU --parallel 3
+
+      - name: Verify the arm64 bundles
+        id: bundles
+        run: |
+          root="$PWD/build/vst3-macos/plugin/TheKBean_artefacts/Release"
+          vst3="$root/VST3/The K-Bean.vst3"
+          au="$root/AU/The K-Bean.component"
+          for bundle in "$vst3" "$au"; do
+            executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$bundle/Contents/Info.plist")
+            test "$(lipo -archs "$bundle/Contents/MacOS/$executable")" = arm64
+            codesign --force --sign - "$bundle"
+            codesign --verify --deep --strict --verbose=2 "$bundle"
+          done
+          test -s "$vst3/Contents/Resources/moduleinfo.json"
+          printf 'vst3=%s\nau=%s\n' "$vst3" "$au" >> "$GITHUB_OUTPUT"
+
+      - name: Validate the Audio Unit without firmware
+        shell: bash
+        env:
+          AU_BUNDLE: ${{ steps.bundles.outputs.au }}
+        run: |
+          plist="$AU_BUNDLE/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print AudioComponents:0:type' "$plist")" = aumf
+          test "$(/usr/libexec/PlistBuddy -c 'Print AudioComponents:0:subtype' "$plist")" = Mot2
+          test "$(/usr/libexec/PlistBuddy -c 'Print AudioComponents:0:manufacturer' "$plist")" = PodF
+
+          components=/Library/Audio/Plug-Ins/Components
+          sudo mkdir -p "$components"
+          sudo ditto "$AU_BUNDLE" "$components/The K-Bean.component"
+          # The service can still be using its pre-installation component list.
+          killall -9 AudioComponentRegistrar || true
+          for attempt in 1 2 3 4 5; do
+            auval -a > au-list.log
+            if grep -Eq '^aumf[[:space:]]+Mot2[[:space:]]+PodF' au-list.log; then
+              break
+            fi
+            sleep 2
+          done
+          auval -v aumf Mot2 PodF 2>&1 | tee auval.log
+          grep -q 'AU VALIDATION SUCCEEDED' auval.log
+
+      - name: Package the bundles
+        id: package
+        if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
+        env:
+          VST3_BUNDLE: ${{ steps.bundles.outputs.vst3 }}
+          AU_BUNDLE: ${{ steps.bundles.outputs.au }}
+        run: |
+          mkdir -p macos-package
+          ditto "$VST3_BUNDLE" "macos-package/The K-Bean.vst3"
+          ditto "$AU_BUNDLE" "macos-package/The K-Bean.component"
+          cp LICENSE THIRD_PARTY_NOTICES.md BUILD_MACOS.md macos-package/
+          ditto -c -k macos-package The-K-Bean-macos-arm64.zip
+
+      - name: Upload the macOS package
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: the-k-bean-macos-arm64
+          path: The-K-Bean-macos-arm64.zip
+          if-no-files-found: error
