@@ -11,6 +11,22 @@ elseif(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
     message(FATAL_ERROR "The K-Bean supports Linux, Windows and macOS on Apple Silicon")
 endif()
 
+# Profile-guided optimization for the emulator hot paths (Apple clang). Generate
+# a profile with tools/pgo/generate.sh, then configure with
+# -DTHEKBEAN_PGO_PROFILE=<path to .profdata>. A stale profile is ignored per function.
+set(THEKBEAN_PGO_PROFILE "" CACHE FILEPATH "Apple clang profile data to optimize with")
+option(THEKBEAN_PGO_GENERATE "Build instrumented to record a PGO profile" OFF)
+if(APPLE AND THEKBEAN_PGO_GENERATE)
+    add_compile_options(-fprofile-instr-generate)
+    add_link_options(-fprofile-instr-generate)
+elseif(APPLE AND THEKBEAN_PGO_PROFILE)
+    if(NOT EXISTS "${THEKBEAN_PGO_PROFILE}")
+        message(FATAL_ERROR "THEKBEAN_PGO_PROFILE does not exist: ${THEKBEAN_PGO_PROFILE}")
+    endif()
+    add_compile_options("-fprofile-instr-use=${THEKBEAN_PGO_PROFILE}"
+        -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
+endif()
+
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 include(CTest)
 include(FetchContent)
