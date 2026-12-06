@@ -378,6 +378,7 @@ private:
     struct BlockStats {
         const char* path = std::getenv("KBEAN_BLOCK_STATS");
         std::uint64_t startWall = 0, startCpu = 0, lastEnd = 0;
+        std::uint64_t realtime = 0, spinUs = 0;
         std::uint64_t blocks = 0, busyWall = 0, busyCpu = 0, waitWall = 0, maxWall = 0, over = 0, frames = 0;
         static std::uint64_t wall() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
         static std::uint64_t cpu() { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
@@ -395,9 +396,10 @@ private:
             if (++blocks % 512 == 0)
                 if (auto* f = std::fopen(path, "w")) {
                     std::fprintf(f, "blocks=%llu boardFrames=%llu busyWallMs=%.1f busyCpuMs=%.1f waitWallMs=%.1f "
-                                    "maxBlockWallUs=%.0f blocksOverBudget=%llu\n",
+                                    "maxBlockWallUs=%.0f blocksOverBudget=%llu realtimeBlocks=%llu spinUs=%llu\n",
                                  (unsigned long long)blocks, (unsigned long long)frames, busyWall / 1e6, busyCpu / 1e6,
-                                 waitWall / 1e6, maxWall / 1e3, (unsigned long long)over);
+                                 waitWall / 1e6, maxWall / 1e3, (unsigned long long)over, (unsigned long long)realtime,
+                                 (unsigned long long)spinUs);
                     std::fclose(f);
                 }
         }
@@ -412,6 +414,7 @@ private:
     } blockStats;
 
     void exchangeBlock() {
+        blockStats.spinUs = worker.spinNs / 1000;
         check(!block || position == block->output.size(), "Incomplete POD audio block");
         if (block)
             blockStats.finish(block->input.size());
@@ -444,6 +447,7 @@ private:
 #endif
             break;
         }
+        blockStats.realtime += block->mode == ProcessingMode::Realtime;
         blockStats.begin();
         position = 0;
         origin = nextSlot - slotTicks;
