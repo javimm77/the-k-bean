@@ -71,7 +71,8 @@ int main(int argc, char** argv) {
             input[i] = {word, word};
         }
         const auto renderStart = std::chrono::steady_clock::now();
-        board.render(input, output, events, reports, true, StreamingBoard::ProcessingMode::Offline);
+        board.render(input, output, events, reports, true,
+                     pace ? StreamingBoard::ProcessingMode::Realtime : StreamingBoard::ProcessingMode::Offline);
         renderNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - renderStart).count();
         ++renders;
         for (const auto& frameWords : output)

@@ -163,6 +163,7 @@ public:
         std::unique_lock lock(gate);
         waitIdle(lock);
         pending = &request;
+        wake.store(true, std::memory_order_release);
         changed.notify_all();
         waitIdle(lock);
     }
@@ -178,6 +179,7 @@ public:
                                            bufferedAudio.reports, bufferedPanel, mirrorMono, mode});
         bufferedRequest.audio = &*bufferedBlock;
         pending = &bufferedRequest;
+        wake.store(true, std::memory_order_release);
         changed.notify_all();
     }
 
@@ -202,6 +204,7 @@ private:
         {
             std::scoped_lock lock(gate);
             stopped = true;
+            wake.store(true, std::memory_order_release);
         }
         changed.notify_all();
         thread.join();
@@ -217,19 +220,14 @@ private:
     Request& nextRequest() {
         std::unique_lock lock(gate);
         pending = nullptr;
+        wake.store(false, std::memory_order_release);
         initialized = true;
         changed.notify_all();
-        if (spinNs) {
+        if (spinNs && realtimeBlocks.load(std::memory_order_relaxed)) {
             // Stay on-core briefly: a core that idles between blocks drops to a low clock on Apple Silicon.
             lock.unlock();
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(spinNs);
-            while (std::chrono::steady_clock::now() < deadline) {
-                if (gate.try_lock()) {
-                    const bool ready = pending || stopped;
-                    gate.unlock();
-                    if (ready)
-                        break;
-                }
+            while (!wake.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
 #if defined(__aarch64__)
                 __builtin_arm_yield();
 #endif
@@ -251,6 +249,8 @@ private:
     const std::uint64_t spinNs = (std::getenv("KBEAN_SPIN_US") ? std::strtoull(std::getenv("KBEAN_SPIN_US"), nullptr, 10) : 1000) * 1000;
     std::condition_variable changed;
     Request* pending = nullptr;
+    std::atomic<bool> realtimeBlocks{false}; // spin only while the host renders in real time
+    std::atomic<bool> wake{false}; // mirrors pending || stopped for the lock-free spin
     std::exception_ptr error;
     std::atomic<int> program = 1;
     bool initialized = false, stopped = false;
@@ -437,6 +437,7 @@ private:
                 continue;
             }
             block = request.audio;
+            worker.realtimeBlocks.store(block->mode == ProcessingMode::Realtime, std::memory_order_relaxed);
 #ifdef _WIN32
             // The host's audio callback waits for this thread to complete the block.
             audioPriority.setRealtime(block->mode == ProcessingMode::Realtime);
