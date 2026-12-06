@@ -116,6 +116,8 @@ private:
     uint64_t codecReadyCycle = 0;
     uint64_t instructionsBeforeReset = 0;
     std::optional<Mode1Jit> recompiler;
+    // PCs where tryJit can run a span or fast-forward a wait; see TimelineHooks.
+    std::array<std::uint8_t, 0x1000> loopMask{};
     std::uint64_t checkAt = 0;
     std::uint64_t skippedShiPolls = 0;
     std::uint64_t skippedDma0Polls = 0;

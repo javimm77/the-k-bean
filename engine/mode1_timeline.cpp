@@ -81,7 +81,8 @@ void Mode1Timeline::run(ReadEvent inputEvent, Respond outputReply, bool coldStar
         loopBlock = [this](Word loopLast) { return tryJit(loopLast); };
     readEvent = std::move(inputEvent);
     respond = std::move(outputReply);
-    const TimelineHooks hooks(dsp, [this](TWord vector) { queueInterrupt(vector); }, std::move(loopBlock));
+    const TimelineHooks hooks(dsp, [this](TWord vector) { queueInterrupt(vector); }, std::move(loopBlock),
+                              loopMask.data(), loopMask.size());
     boundary(idlePc);
     if (spiActive)
         fail("timeline ended with chip select active", dsp.getPC().var);
@@ -97,6 +98,12 @@ void Mode1Timeline::initializeRecompiler() {
             fail("expected a self-branch on a busy DMA0 channel", pc);
     }
     recompiler.emplace(dsp);
+    for (Word pc = 0; pc < loopMask.size(); ++pc)
+        loopMask[pc] = recompiler->cyclesAt(pc) != 0;
+    for (const auto pc : shiWaits)
+        loopMask[pc] = 1;
+    for (const auto pc : dma0Waits)
+        loopMask[pc] = 1;
 }
 
 const std::array<uint64_t, 2>& Mode1Timeline::dmaClearCycles() const {

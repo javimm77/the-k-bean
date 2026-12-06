@@ -19,7 +19,7 @@ if(loop_offset EQUAL -1)
 endif()
 string(REPLACE "${loop_step}" "            const auto* hooks = pod::TimelineHooks::active;
             const auto blockEnd = hooks && &hooks->core == this && hooks->loopBlock
-                ? hooks->loopBlock(reg.la.var) : 0;
+                && hooks->wants(reg.pc.var) ? hooks->loopBlock(reg.la.var) : 0;
             if (blockEnd) {
                 pcCurrentInstruction = blockEnd;
                 m_currentOpLen = reg.pc.var - blockEnd;
