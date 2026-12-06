@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstdlib>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -92,6 +93,11 @@ private:
 class AudioWorkgroupMembership {
 public:
     AudioWorkgroupMembership() {
+        // Opt in with KBEAN_WORKGROUP=1. It gave no measured gain, and a DAW's CPU
+        // meter can read very differently once the worker shares the I/O workgroup.
+        const char* enabled = std::getenv("KBEAN_WORKGROUP");
+        if (!enabled || *enabled != '1')
+            return;
         AudioObjectPropertyAddress address{kAudioHardwarePropertyDefaultOutputDevice,
                                            kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
         AudioObjectID device = kAudioObjectUnknown;
