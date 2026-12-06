@@ -81,15 +81,30 @@ Mode1Dma* Mode1Dma::forDevice(const Peripherals56362& device) {
     return nullptr;
 }
 
-uint64_t Mode1Dma::nextTransition() const {
+uint64_t Mode1Dma::nextMemoryTransition() const {
     if (launchPending)
         return cycle;
     if (!transfer)
         return std::numeric_limits<uint64_t>::max();
     const auto& job = *transfer;
-    const auto dtd = job.startCycle + dtdPipelineClocks;
-    const auto memoryCycle = job.batched ? bulkCycles[1]
+    return job.batched ? bulkCycles[1]
         : job.sourceSampled ? job.nextWrite : job.nextWrite - job.wordClocks + job.readClocks;
+}
+
+uint64_t Mode1Dma::nextTransitionAfterSourceSample() const {
+    if (!launchPending && transfer && !transfer->batched && !transfer->sourceSampled && transfer->wordsLeft == 1 &&
+        !external(transfer->source))
+        return transfer->nextWrite;
+    return nextMemoryTransition();
+}
+
+uint64_t Mode1Dma::nextTransition() const {
+    if (launchPending)
+        return cycle;
+    if (!transfer)
+        return std::numeric_limits<uint64_t>::max();
+    const auto dtd = transfer->startCycle + dtdPipelineClocks;
+    const auto memoryCycle = nextMemoryTransition();
     return dtd > cycle ? std::min(dtd, memoryCycle) : memoryCycle;
 }
 

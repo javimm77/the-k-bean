@@ -160,7 +160,9 @@ Mode1Timeline::Word Mode1Timeline::tryJit(std::optional<Word> loopLast) {
             return 0;
         }
         const auto eventDue = next ? next->due : UINT64_MAX;
-        const auto dmaDue = dma.nextTransition();
+        // Spans make no peripheral access, so the DSTR status flip is unobservable inside one.
+        const auto dmaDue = recompiler->allowsDmaSampleInside(pc) ? dma.nextTransitionAfterSourceSample()
+                                                                  : dma.nextMemoryTransition();
         if (std::min(eventDue, dmaDue) < dma.currentCycle() + cycles) {
             tryOutcomes[3] += stats;
             if (profileExecution || stats) {
