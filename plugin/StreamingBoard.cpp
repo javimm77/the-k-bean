@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <stdexcept>
@@ -371,8 +372,47 @@ private:
         return context.send({dspCycle(tick), operation, input, data});
     }
 
+    // KBEAN_BLOCK_STATS=<file>: wall vs on-CPU time the worker spends per host block.
+    struct BlockStats {
+        const char* path = std::getenv("KBEAN_BLOCK_STATS");
+        std::uint64_t startWall = 0, startCpu = 0, lastEnd = 0;
+        std::uint64_t blocks = 0, busyWall = 0, busyCpu = 0, waitWall = 0, maxWall = 0, over = 0, frames = 0;
+        static std::uint64_t wall() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+        static std::uint64_t cpu() { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
+        void finish(std::size_t blockFrames) {
+            if (!path || !startWall)
+                return;
+            const auto w = wall() - startWall;
+            busyWall += w;
+            busyCpu += cpu() - startCpu;
+            maxWall = std::max(maxWall, w);
+            frames += blockFrames;
+            if (w > blockFrames * 1'000'000'000ull / StreamingBoard::sampleRate)
+                ++over;
+            lastEnd = wall();
+            if (++blocks % 512 == 0)
+                if (auto* f = std::fopen(path, "w")) {
+                    std::fprintf(f, "blocks=%llu boardFrames=%llu busyWallMs=%.1f busyCpuMs=%.1f waitWallMs=%.1f "
+                                    "maxBlockWallUs=%.0f blocksOverBudget=%llu\n",
+                                 (unsigned long long)blocks, (unsigned long long)frames, busyWall / 1e6, busyCpu / 1e6,
+                                 waitWall / 1e6, maxWall / 1e3, (unsigned long long)over);
+                    std::fclose(f);
+                }
+        }
+        void begin() {
+            if (!path)
+                return;
+            startWall = wall();
+            startCpu = cpu();
+            if (lastEnd)
+                waitWall += startWall - lastEnd;
+        }
+    } blockStats;
+
     void exchangeBlock() {
         check(!block || position == block->output.size(), "Incomplete POD audio block");
+        if (block)
+            blockStats.finish(block->input.size());
         if (block) {
             block->panel = arm.panelState();
             block->panel.inputClipped = block->inputClipped;
@@ -401,6 +441,7 @@ private:
 #endif
             break;
         }
+        blockStats.begin();
         position = 0;
         origin = nextSlot - slotTicks;
         end = origin + block->input.size() * frameTicks;
