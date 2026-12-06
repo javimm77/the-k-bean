@@ -4,6 +4,8 @@ target_compile_definitions(pod_plugin_engine PRIVATE JUCE_USE_CURL=0)
 target_link_libraries(pod_plugin_engine PUBLIC pod_headless_board PRIVATE juce::juce_cryptography)
 if(WIN32)
     target_link_libraries(pod_plugin_engine PRIVATE avrt)
+elseif(APPLE)
+    target_link_libraries(pod_plugin_engine PRIVATE "-framework CoreAudio")
 endif()
 
 set(THEKBEAN_FORMATS VST3)
@@ -34,3 +36,9 @@ target_link_libraries(TheKBean PRIVATE
 if(BUILD_TESTING)
     include("${PROJECT_SOURCE_DIR}/tools/verification/vst3/checks.cmake" OPTIONAL)
 endif()
+
+# Deterministic offline render for regression and speed checks (not built by default).
+add_executable(kbean_render EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tools/bench/render.cpp)
+target_compile_features(kbean_render PRIVATE cxx_std_20)
+target_include_directories(kbean_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(kbean_render PRIVATE pod_plugin_engine juce::juce_core)

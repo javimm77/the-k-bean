@@ -2,7 +2,10 @@
 #include "dsp_context.h"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -19,6 +22,8 @@
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
 #include <pthread.h>
+#include <CoreAudio/CoreAudio.h>
+#include <os/workgroup.h>
 #endif
 
 namespace pod {
@@ -83,6 +88,52 @@ private:
     HANDLE task = nullptr;
     bool realtime = false;
 };
+#elif defined(__APPLE__)
+// Join the default output device's audio workgroup so the scheduler places the
+// DSP worker alongside the host's I/O thread (performance cores, shared
+// deadline) instead of treating it as an unrelated thread.
+class AudioWorkgroupMembership {
+public:
+    AudioWorkgroupMembership() {
+        // Opt in with KBEAN_WORKGROUP=1. It gave no measured gain, and a DAW's CPU
+        // meter can read very differently once the worker shares the I/O workgroup.
+        const char* enabled = std::getenv("KBEAN_WORKGROUP");
+        if (!enabled || *enabled != '1')
+            return;
+        AudioObjectPropertyAddress address{kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        AudioObjectID device = kAudioObjectUnknown;
+        UInt32 size = sizeof(device);
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr ||
+            device == kAudioObjectUnknown)
+            return;
+        address = {kAudioDevicePropertyIOThreadOSWorkgroup, kAudioObjectPropertyScopeGlobal,
+                   kAudioObjectPropertyElementMain};
+        os_workgroup_t group = nullptr;
+        size = sizeof(group);
+        if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &group) != noErr || !group)
+            return;
+        if (os_workgroup_join(group, &token) == 0) {
+            workgroup = group;
+            joined = true;
+        }
+    }
+
+    ~AudioWorkgroupMembership() {
+        if (joined)
+            os_workgroup_leave(workgroup, &token);
+        if (workgroup)
+            os_release(workgroup);
+    }
+
+    AudioWorkgroupMembership(const AudioWorkgroupMembership&) = delete;
+    AudioWorkgroupMembership& operator=(const AudioWorkgroupMembership&) = delete;
+
+private:
+    os_workgroup_t workgroup = nullptr;
+    os_workgroup_join_token_s token{};
+    bool joined = false;
+};
 #endif
 
 } // namespace
@@ -112,6 +163,7 @@ public:
         std::unique_lock lock(gate);
         waitIdle(lock);
         pending = &request;
+        wake.store(true, std::memory_order_release);
         changed.notify_all();
         waitIdle(lock);
     }
@@ -127,6 +179,7 @@ public:
                                            bufferedAudio.reports, bufferedPanel, mirrorMono, mode});
         bufferedRequest.audio = &*bufferedBlock;
         pending = &bufferedRequest;
+        wake.store(true, std::memory_order_release);
         changed.notify_all();
     }
 
@@ -151,6 +204,7 @@ private:
         {
             std::scoped_lock lock(gate);
             stopped = true;
+            wake.store(true, std::memory_order_release);
         }
         changed.notify_all();
         thread.join();
@@ -166,8 +220,20 @@ private:
     Request& nextRequest() {
         std::unique_lock lock(gate);
         pending = nullptr;
+        wake.store(false, std::memory_order_release);
         initialized = true;
         changed.notify_all();
+        if (spinNs && realtimeBlocks.load(std::memory_order_relaxed)) {
+            // Stay on-core briefly: a core that idles between blocks drops to a low clock on Apple Silicon.
+            lock.unlock();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(spinNs);
+            while (!wake.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+#if defined(__aarch64__)
+                __builtin_arm_yield();
+#endif
+            }
+            lock.lock();
+        }
         changed.wait(lock, [&] { return pending || stopped; });
         if (stopped)
             throw StopBoard{};
@@ -178,8 +244,13 @@ private:
              bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept;
 
     std::mutex clientGate, gate;
+    // How long the worker spins for the next block before sleeping. 1 ms recovers most of the speed lost to
+    // the idle core's low clock without holding a core busy; KBEAN_SPIN_US=0 disables it.
+    const std::uint64_t spinNs = (std::getenv("KBEAN_SPIN_US") ? std::strtoull(std::getenv("KBEAN_SPIN_US"), nullptr, 10) : 1000) * 1000;
     std::condition_variable changed;
     Request* pending = nullptr;
+    std::atomic<bool> realtimeBlocks{false}; // spin only while the host renders in real time
+    std::atomic<bool> wake{false}; // mirrors pending || stopped for the lock-free spin
     std::exception_ptr error;
     std::atomic<int> program = 1;
     bool initialized = false, stopped = false;
@@ -303,8 +374,50 @@ private:
         return context.send({dspCycle(tick), operation, input, data});
     }
 
+    // KBEAN_BLOCK_STATS=<file>: wall vs on-CPU time the worker spends per host block.
+    struct BlockStats {
+        const char* path = std::getenv("KBEAN_BLOCK_STATS");
+        std::uint64_t startWall = 0, startCpu = 0, lastEnd = 0;
+        std::uint64_t realtime = 0, spinUs = 0;
+        std::uint64_t blocks = 0, busyWall = 0, busyCpu = 0, waitWall = 0, maxWall = 0, over = 0, frames = 0;
+        static std::uint64_t wall() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+        static std::uint64_t cpu() { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
+        void finish(std::size_t blockFrames) {
+            if (!path || !startWall)
+                return;
+            const auto w = wall() - startWall;
+            busyWall += w;
+            busyCpu += cpu() - startCpu;
+            maxWall = std::max(maxWall, w);
+            frames += blockFrames;
+            if (w > blockFrames * 1'000'000'000ull / StreamingBoard::sampleRate)
+                ++over;
+            lastEnd = wall();
+            if (++blocks % 512 == 0)
+                if (auto* f = std::fopen(path, "w")) {
+                    std::fprintf(f, "blocks=%llu boardFrames=%llu busyWallMs=%.1f busyCpuMs=%.1f waitWallMs=%.1f "
+                                    "maxBlockWallUs=%.0f blocksOverBudget=%llu realtimeBlocks=%llu spinUs=%llu\n",
+                                 (unsigned long long)blocks, (unsigned long long)frames, busyWall / 1e6, busyCpu / 1e6,
+                                 waitWall / 1e6, maxWall / 1e3, (unsigned long long)over, (unsigned long long)realtime,
+                                 (unsigned long long)spinUs);
+                    std::fclose(f);
+                }
+        }
+        void begin() {
+            if (!path)
+                return;
+            startWall = wall();
+            startCpu = cpu();
+            if (lastEnd)
+                waitWall += startWall - lastEnd;
+        }
+    } blockStats;
+
     void exchangeBlock() {
+        blockStats.spinUs = worker.spinNs / 1000;
         check(!block || position == block->output.size(), "Incomplete POD audio block");
+        if (block)
+            blockStats.finish(block->input.size());
         if (block) {
             block->panel = arm.panelState();
             block->panel.inputClipped = block->inputClipped;
@@ -327,12 +440,15 @@ private:
                 continue;
             }
             block = request.audio;
+            worker.realtimeBlocks.store(block->mode == ProcessingMode::Realtime, std::memory_order_relaxed);
 #ifdef _WIN32
             // The host's audio callback waits for this thread to complete the block.
             audioPriority.setRealtime(block->mode == ProcessingMode::Realtime);
 #endif
             break;
         }
+        blockStats.realtime += block->mode == ProcessingMode::Realtime;
+        blockStats.begin();
         position = 0;
         origin = nextSlot - slotTicks;
         end = origin + block->input.size() * frameTicks;
@@ -391,6 +507,8 @@ void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std:
         thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY,
                           reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
     }
+    // Declared after the policy so it is left before the thread exits.
+    AudioWorkgroupMembership workgroup;
 #endif
     try {
         BoardClock clock{*this, image, state, jit, powerOn, defaultAir};

@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <utility>
 
 namespace pod {
@@ -20,6 +23,7 @@ constexpr unsigned maskShift = 8;
 constexpr TWord interruptMask = 3 << maskShift;
 constexpr TWord receiveFull = 1 << SHI::HCSR_HRFF;
 constexpr TWord receiveNotEmpty = 1 << SHI::HCSR_HRNE;
+constexpr std::uint64_t statsInterval = 1u << 24; // interpreted instructions between reports
 constexpr std::array<TWord, 8> shiWaits{0x5e, 0x63, 0x6a, 0x6f, 0x73, 0x7a, 0x7f, 0x86};
 constexpr std::array<TWord, 10> dma0Waits{0x310, 0x349, 0x374, 0x386, 0x3c9, 0x427, 0x42e, 0x44c, 0x482, 0x48f};
 constexpr auto dma0WaitAt = [] {
@@ -46,7 +50,16 @@ Mode1Timeline::Mode1Timeline(DSP& dsp, Peripherals56362& peripherals, Mode1Dma& 
                              std::function<Word(Word)> bootWord)
     : dsp(dsp), peripherals(peripherals), shi(peripherals.getSHI()), dma(dma),
       input(input), output(output), trace(collectTrace), jit(useJit), profileExecution(profileExecution),
-      resetDsp(std::move(resetDsp)), bootWord(std::move(bootWord)) {}
+      resetDsp(std::move(resetDsp)), bootWord(std::move(bootWord)) {
+    statsPath = std::getenv("KBEAN_JIT_STATS");
+    if (statsPath && *statsPath) {
+        stats = true;
+        nextStatsReport = statsInterval;
+        statsStart = std::chrono::steady_clock::now();
+    } else {
+        statsPath = nullptr;
+    }
+}
 
 void Mode1Timeline::run(ReadEvent inputEvent, Respond outputReply, bool coldStart) {
     if (coldStart) {
@@ -68,7 +81,8 @@ void Mode1Timeline::run(ReadEvent inputEvent, Respond outputReply, bool coldStar
         loopBlock = [this](Word loopLast) { return tryJit(loopLast); };
     readEvent = std::move(inputEvent);
     respond = std::move(outputReply);
-    const TimelineHooks hooks(dsp, [this](TWord vector) { queueInterrupt(vector); }, std::move(loopBlock));
+    const TimelineHooks hooks(dsp, [this](TWord vector) { queueInterrupt(vector); }, std::move(loopBlock),
+                              loopMask.data(), loopMask.size());
     boundary(idlePc);
     if (spiActive)
         fail("timeline ended with chip select active", dsp.getPC().var);
@@ -84,6 +98,12 @@ void Mode1Timeline::initializeRecompiler() {
             fail("expected a self-branch on a busy DMA0 channel", pc);
     }
     recompiler.emplace(dsp);
+    for (Word pc = 0; pc < loopMask.size(); ++pc)
+        loopMask[pc] = recompiler->cyclesAt(pc) != 0;
+    for (const auto pc : shiWaits)
+        loopMask[pc] = 1;
+    for (const auto pc : dma0Waits)
+        loopMask[pc] = 1;
 }
 
 const std::array<uint64_t, 2>& Mode1Timeline::dmaClearCycles() const {
@@ -117,12 +137,15 @@ Mode1Timeline::Profile Mode1Timeline::executionProfile() const {
 }
 
 Mode1Timeline::Word Mode1Timeline::tryJit(std::optional<Word> loopLast) {
-    if (!recompiler || idlePc != idle || booting())
+    if (!recompiler || idlePc != idle || booting()) {
+        tryOutcomes[0] += stats;
         return 0;
+    }
     const auto pc = dsp.getPC().var;
     // An interpreted DO needs to observe the fetch of its last instruction.
     const auto cycles = recompiler->cyclesAt(pc, loopLast);
     if (!cycles) {
+        tryOutcomes[1] += stats;
         if (activeVector == Vba_SHI_Receive_FIFO_Not_Empty && isShiWait(pc))
             advanceShiWait(pc);
         else if (pc < dma0WaitAt.size() && dma0WaitAt[pc] && loopLast != pc)
@@ -139,12 +162,17 @@ Mode1Timeline::Word Mode1Timeline::tryJit(std::optional<Word> loopLast) {
         // The effects between the DTD5 test and the output may access SRAM.
         // Their entry is bypassed while DMA5 is active. Keep them interpreted
         // if a clear is ever active inside that region.
-        if (dma.batchingClear() && pc >= 0x2a6 && pc < 0x430)
+        if (dma.batchingClear() && pc >= 0x2a6 && pc < 0x430) {
+            tryOutcomes[2] += stats;
             return 0;
+        }
         const auto eventDue = next ? next->due : UINT64_MAX;
-        const auto dmaDue = dma.nextTransition();
+        // Spans make no peripheral access, so the DSTR status flip is unobservable inside one.
+        const auto dmaDue = recompiler->allowsDmaSampleInside(pc) ? dma.nextTransitionAfterSourceSample()
+                                                                  : dma.nextMemoryTransition();
         if (std::min(eventDue, dmaDue) < dma.currentCycle() + cycles) {
-            if (profileExecution) {
+            tryOutcomes[3] += stats;
+            if (profileExecution || stats) {
                 // Give ties to the board event, which also bounds the block.
                 const auto index = eventDue <= dmaDue ? 0 : dma.scheduledChannel() == 5 ? 2 : 1;
                 ++jitDeadlineRejections[index];
@@ -155,7 +183,8 @@ Mode1Timeline::Word Mode1Timeline::tryJit(std::optional<Word> loopLast) {
 
     // Due interrupts have been arbitrated. A request that remains pending
     // cannot become eligible inside these blocks, which preserve the mask.
-    if (profileExecution) {
+    tryOutcomes[4] += stats;
+    if (profileExecution || stats) {
         springJitLoops += pc == Mode1Jit::springLoopStart;
         dma0RepeatBlocks += pc == Mode1Jit::dma0AddressRepeat;
     }
@@ -430,11 +459,56 @@ void Mode1Timeline::handle(Word vector, Word resume, unsigned priority, uint64_t
 void Mode1Timeline::onExec(Word pc) {
     if (enteringVector || loadingImage)
         return;
+    if (stats) {
+        ++interpretedPcs[std::min<Word>(pc, interpretedPcs.size() - 1)];
+        if (++interpreted >= nextStatsReport) {
+            nextStatsReport += statsInterval;
+            writeJitStats();
+        }
+    }
     if (!checkAt || dma.pendingLaunch() || dma.cycleAt(dsp.getCycles()) >= checkAt)
         boundary(pc);
     if (trace && idlePc == idle && pc == 0x72) {
         const auto address = dsp.regs().r[5].toWord();
         snapshots.push_back({dma.advance(), address, dsp.memory().get(MemArea_X, address)});
+    }
+}
+
+void Mode1Timeline::writeJitStats() {
+    std::ofstream out(statsPath, std::ios::trunc);
+    if (!out)
+        return;
+    const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - statsStart).count();
+    std::uint64_t total = instructionsBeforeReset + dsp.getInstructionCounter(), jitted = 0, executions = 0;
+    if (recompiler) {
+        const auto [blocks, compiled, all] = recompiler->counts();
+        total = instructionsBeforeReset + all;
+        jitted = compiled;
+        executions = blocks;
+    }
+    out << std::fixed << std::setprecision(2);
+    out << "wall seconds                 " << seconds << '\n'
+        << "DSP instructions (total)     " << total << '\n'
+        << "  run as JIT blocks          " << jitted << " (" << (total ? 100.0 * jitted / total : 0) << "%)\n"
+        << "  run by the interpreter     " << interpreted << " (" << (total ? 100.0 * interpreted / total : 0) << "%)\n"
+        << "JIT block executions         " << executions << '\n'
+        << "DSP cycles                   " << dsp.getCycles() << '\n'
+        << "tryJit calls: not ready/booting " << tryOutcomes[0] << ", no span at PC " << tryOutcomes[1]
+        << ", DMA clear bypass " << tryOutcomes[2] << ", deadline rejected " << tryOutcomes[3]
+        << ", entered " << tryOutcomes[4] << '\n'
+        << "deadline rejections: board event " << jitDeadlineRejections[0] << ", DMA0 " << jitDeadlineRejections[1]
+        << ", DMA5 " << jitDeadlineRejections[2] << '\n'
+        << "skipped polls: SHI " << skippedShiPolls << ", DMA0 " << skippedDma0Polls << '\n'
+        << "\ntop interpreted PCs (P:$addr count share-of-interpreted in-span?)\n";
+    std::vector<unsigned> order(interpretedPcs.size());
+    std::iota(order.begin(), order.end(), 0u);
+    std::partial_sort(order.begin(), order.begin() + 40, order.end(),
+                      [&](unsigned a, unsigned b) { return interpretedPcs[a] > interpretedPcs[b]; });
+    for (unsigned i = 0; i < 40 && interpretedPcs[order[i]]; ++i) {
+        const auto pc = order[i];
+        out << "  " << std::hex << std::setw(4) << pc << std::dec << "  " << std::setw(12) << interpretedPcs[pc] << "  "
+            << std::setw(6) << 100.0 * interpretedPcs[pc] / std::max<std::uint64_t>(interpreted, 1) << "%  "
+            << (recompiler && recompiler->cyclesAt(pc) ? "span start" : "") << '\n';
     }
 }
 
