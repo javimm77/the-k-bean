@@ -2,6 +2,7 @@
 #include "dsp_context.h"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
@@ -217,6 +218,23 @@ private:
         pending = nullptr;
         initialized = true;
         changed.notify_all();
+        if (spinNs) {
+            // Stay on-core briefly: a core that idles between blocks drops to a low clock on Apple Silicon.
+            lock.unlock();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(spinNs);
+            while (std::chrono::steady_clock::now() < deadline) {
+                if (gate.try_lock()) {
+                    const bool ready = pending || stopped;
+                    gate.unlock();
+                    if (ready)
+                        break;
+                }
+#if defined(__aarch64__)
+                __builtin_arm_yield();
+#endif
+            }
+            lock.lock();
+        }
         changed.wait(lock, [&] { return pending || stopped; });
         if (stopped)
             throw StopBoard{};
@@ -227,6 +245,7 @@ private:
              bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept;
 
     std::mutex clientGate, gate;
+    const std::uint64_t spinNs = std::getenv("KBEAN_SPIN_US") ? std::strtoull(std::getenv("KBEAN_SPIN_US"), nullptr, 10) * 1000 : 0;
     std::condition_variable changed;
     Request* pending = nullptr;
     std::exception_ptr error;

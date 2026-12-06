@@ -9,6 +9,8 @@
 #include <juce_core/juce_core.h>
 
 #include <chrono>
+#include <cstdlib>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -29,7 +31,14 @@ int main(int argc, char** argv) {
     auto image = std::make_shared<const Firmware::Bytes>(std::move(firmware.arm));
     StreamingBoard board(image, {}, jit, true, StreamingBoard::PowerOn{});
 
-    constexpr std::size_t block = 40; // about 64 host samples at 48 kHz
+    // KBEAN_BLOCK=<board frames> overrides the block size (125 = a 192-sample host block at 48 kHz);
+    // KBEAN_PACE=1 sleeps to each block's real-time deadline, like a DAW, and reports CPU load.
+    const std::size_t block = std::getenv("KBEAN_BLOCK") ? std::size_t(std::atoi(std::getenv("KBEAN_BLOCK"))) : 40;
+    const bool pace = std::getenv("KBEAN_PACE") && std::getenv("KBEAN_PACE")[0] == '1';
+    const auto cpuNow = [] { return clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID); };
+    const auto cpuStart = cpuNow();
+    std::uint64_t renderNs = 0, renders = 0;
+    const auto mainStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
     const std::uint64_t total = static_cast<std::uint64_t>(seconds * StreamingBoard::sampleRate);
     std::vector<StreamingBoard::Stereo> input(block), output(block);
     std::vector<TimedControlEvent> events;
@@ -61,7 +70,10 @@ int main(int argc, char** argv) {
             const auto word = std::uint32_t(std::lround(guitar * 0x7fffff)) & 0xffffff;
             input[i] = {word, word};
         }
+        const auto renderStart = std::chrono::steady_clock::now();
         board.render(input, output, events, reports, true, StreamingBoard::ProcessingMode::Offline);
+        renderNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - renderStart).count();
+        ++renders;
         for (const auto& frameWords : output)
             for (auto word : frameWords) {
                 hash = (hash ^ (word & 0xffffff)) * 1099511628211ull;
@@ -71,10 +83,23 @@ int main(int argc, char** argv) {
                 }
             }
         frame += block;
+        if (pace && std::getenv("KBEAN_SPIN")) {
+            const auto deadline = start + std::chrono::nanoseconds(frame * 1'000'000'000ull /
+                                                                  StreamingBoard::sampleRate);
+            while (std::chrono::steady_clock::now() < deadline) {}
+        } else if (pace)
+            std::this_thread::sleep_until(start + std::chrono::nanoseconds(frame * 1'000'000'000ull /
+                                                                          StreamingBoard::sampleRate));
     }
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     std::printf("jit=%d frames=%llu hash=%016llx wall=%.0f ms (%.1fx real time)\n", jit, (unsigned long long)total,
                 (unsigned long long)hash, ms, seconds * 1000 / ms);
+    if (pace) {
+        const auto process = cpuNow() - cpuStart, mainCpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - mainStart;
+        std::printf("render call: mean %.0f us per block\n", renderNs / 1e3 / renders);
+        std::printf("paced: block=%zu process CPU %.1f%% of one core, worker only %.1f%%\n", block,
+                    100.0 * process / 1e6 / ms, 100.0 * (process - mainCpu) / 1e6 / ms);
+    }
     if (dump)
         std::fclose(dump);
 }
