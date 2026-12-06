@@ -246,7 +246,9 @@ private:
              bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept;
 
     std::mutex clientGate, gate;
-    const std::uint64_t spinNs = std::getenv("KBEAN_SPIN_US") ? std::strtoull(std::getenv("KBEAN_SPIN_US"), nullptr, 10) * 1000 : 0;
+    // How long the worker spins for the next block before sleeping. 1 ms recovers most of the speed lost to
+    // the idle core's low clock without holding a core busy; KBEAN_SPIN_US=0 disables it.
+    const std::uint64_t spinNs = (std::getenv("KBEAN_SPIN_US") ? std::strtoull(std::getenv("KBEAN_SPIN_US"), nullptr, 10) : 1000) * 1000;
     std::condition_variable changed;
     Request* pending = nullptr;
     std::exception_ptr error;
