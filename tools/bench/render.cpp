@@ -16,7 +16,18 @@
 #include <cstdlib>
 #include <memory>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 using namespace pod;
+
+constexpr double pi = 3.141592653589793238462643383279502884;
 
 int main(int argc, char** argv) {
     if (argc < 2) {
@@ -35,10 +46,51 @@ int main(int argc, char** argv) {
     // KBEAN_PACE=1 sleeps to each block's real-time deadline, like a DAW, and reports CPU load.
     const std::size_t block = std::getenv("KBEAN_BLOCK") ? std::size_t(std::atoi(std::getenv("KBEAN_BLOCK"))) : 40;
     const bool pace = std::getenv("KBEAN_PACE") && std::getenv("KBEAN_PACE")[0] == '1';
-    const auto cpuNow = [] { return clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID); };
-    const auto cpuStart = cpuNow();
+    const auto processCpuNow = [] {
+#ifdef _WIN32
+        FILETIME creation{}, exit{}, kernel{}, user{};
+        if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
+            return std::uint64_t{0};
+        ULARGE_INTEGER kernelTime{};
+        kernelTime.LowPart = kernel.dwLowDateTime;
+        kernelTime.HighPart = kernel.dwHighDateTime;
+        ULARGE_INTEGER userTime{};
+        userTime.LowPart = user.dwLowDateTime;
+        userTime.HighPart = user.dwHighDateTime;
+        return (kernelTime.QuadPart + userTime.QuadPart) * 100;
+#elif defined(__APPLE__)
+        return clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+#else
+        timespec value{};
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &value);
+        return static_cast<std::uint64_t>(value.tv_sec) * 1'000'000'000ull +
+               static_cast<std::uint64_t>(value.tv_nsec);
+#endif
+    };
+    const auto threadCpuNow = [] {
+#ifdef _WIN32
+        FILETIME creation{}, exit{}, kernel{}, user{};
+        if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user))
+            return std::uint64_t{0};
+        ULARGE_INTEGER kernelTime{};
+        kernelTime.LowPart = kernel.dwLowDateTime;
+        kernelTime.HighPart = kernel.dwHighDateTime;
+        ULARGE_INTEGER userTime{};
+        userTime.LowPart = user.dwLowDateTime;
+        userTime.HighPart = user.dwHighDateTime;
+        return (kernelTime.QuadPart + userTime.QuadPart) * 100;
+#elif defined(__APPLE__)
+        return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+#else
+        timespec value{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &value);
+        return static_cast<std::uint64_t>(value.tv_sec) * 1'000'000'000ull +
+               static_cast<std::uint64_t>(value.tv_nsec);
+#endif
+    };
+    const auto cpuStart = processCpuNow();
     std::uint64_t renderNs = 0, renders = 0;
-    const auto mainStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+    const auto mainStart = threadCpuNow();
     const std::uint64_t total = static_cast<std::uint64_t>(seconds * StreamingBoard::sampleRate);
     std::vector<StreamingBoard::Stereo> input(block), output(block);
     std::vector<TimedControlEvent> events;
@@ -65,7 +117,7 @@ int main(int argc, char** argv) {
             const double t = double(frame + i) / StreamingBoard::sampleRate;
             noise = noise * 6364136223846793005ull + 1442695040888963407ull;
             const double noiseValue = double(std::int64_t(noise >> 40) - (1 << 23)) / (1 << 23);
-            const double guitar = 0.35 * std::sin(2 * M_PI * 196 * t) + 0.2 * std::sin(2 * M_PI * 392.7 * t) +
+            const double guitar = 0.35 * std::sin(2.0 * pi * 196 * t) + 0.2 * std::sin(2.0 * pi * 392.7 * t) +
                                   0.05 * noiseValue;
             const auto word = std::uint32_t(std::lround(guitar * 0x7fffff)) & 0xffffff;
             input[i] = {word, word};
@@ -96,7 +148,7 @@ int main(int argc, char** argv) {
     std::printf("jit=%d frames=%llu hash=%016llx wall=%.0f ms (%.1fx real time)\n", jit, (unsigned long long)total,
                 (unsigned long long)hash, ms, seconds * 1000 / ms);
     if (pace) {
-        const auto process = cpuNow() - cpuStart, mainCpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - mainStart;
+        const auto process = processCpuNow() - cpuStart, mainCpu = threadCpuNow() - mainStart;
         std::printf("render call: mean %.0f us per block\n", renderNs / 1e3 / renders);
         std::printf("paced: block=%zu process CPU %.1f%% of one core, worker only %.1f%%\n", block,
                     100.0 * process / 1e6 / ms, 100.0 * (process - mainCpu) / 1e6 / ms);

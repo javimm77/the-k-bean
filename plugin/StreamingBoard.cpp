@@ -11,6 +11,10 @@
 #include <thread>
 #include <utility>
 
+#ifndef _WIN32
+#include <time.h>
+#endif
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -380,8 +384,32 @@ private:
         std::uint64_t startWall = 0, startCpu = 0, lastEnd = 0;
         std::uint64_t realtime = 0, spinUs = 0;
         std::uint64_t blocks = 0, busyWall = 0, busyCpu = 0, waitWall = 0, maxWall = 0, over = 0, frames = 0;
-        static std::uint64_t wall() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
-        static std::uint64_t cpu() { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
+        static std::uint64_t wall() {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+        }
+        static std::uint64_t cpu() {
+#ifdef _WIN32
+            FILETIME creation{}, exit{}, kernel{}, user{};
+            if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user))
+                return 0;
+            ULARGE_INTEGER kernelTime{};
+            kernelTime.LowPart = kernel.dwLowDateTime;
+            kernelTime.HighPart = kernel.dwHighDateTime;
+            ULARGE_INTEGER userTime{};
+            userTime.LowPart = user.dwLowDateTime;
+            userTime.HighPart = user.dwHighDateTime;
+            return (kernelTime.QuadPart + userTime.QuadPart) * 100;
+#elif defined(__APPLE__)
+            return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+#else
+            timespec value{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &value);
+            return static_cast<std::uint64_t>(value.tv_sec) * 1'000'000'000ull +
+                   static_cast<std::uint64_t>(value.tv_nsec);
+#endif
+        }
         void finish(std::size_t blockFrames) {
             if (!path || !startWall)
                 return;
