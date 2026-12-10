@@ -40,6 +40,9 @@ constexpr std::array buttons{
 };
 constexpr unsigned tapMask = HeadlessArm::tapButtonMask;
 constexpr unsigned effectsSelector = 0, ampSelector = 1, cabinetSelector = 2;
+constexpr unsigned selectorDetents = 16;
+constexpr auto selectorStart = juce::MathConstants<float>::pi;
+constexpr auto selectorStep = juce::MathConstants<float>::twoPi / selectorDetents;
 constexpr unsigned tunerLamp = 1u << 8, flatLamp = 1u << 9, sharpLamp = 1u << 10;
 constexpr int advancedHeight = 111;
 constexpr int hardwareHeight = 210, hardwareFooterHeight = 78;
@@ -104,17 +107,17 @@ void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float po
 
 void drawHardwareEnclosure(juce::Graphics& g, juce::Rectangle<float> area) {
     juce::Path shell;
-    shell.startNewSubPath(58, 146);
-    shell.cubicTo(152, 49, 331, 4, 500, 4);
-    shell.cubicTo(670, 4, 849, 49, 942, 146);
-    shell.cubicTo(1024, 229, 1004, 343, 955, 395);
-    shell.cubicTo(901, 451, 793, 444, 704, 411);
-    shell.cubicTo(615, 378, 568, 355, 500, 355);
-    shell.cubicTo(432, 355, 385, 378, 296, 411);
-    shell.cubicTo(207, 444, 99, 451, 45, 395);
-    shell.cubicTo(-4, 343, -24, 229, 58, 146);
+    shell.startNewSubPath(500, 4);
+    shell.cubicTo(726, 4, 923, 105, 979, 260);
+    shell.cubicTo(1025, 385, 978, 519, 906, 599);
+    shell.cubicTo(845, 666, 774, 669, 692, 640);
+    shell.cubicTo(601, 609, 570, 586, 500, 586);
+    shell.cubicTo(430, 586, 399, 609, 308, 640);
+    shell.cubicTo(226, 669, 155, 666, 94, 599);
+    shell.cubicTo(22, 519, -25, 385, 21, 260);
+    shell.cubicTo(77, 105, 274, 4, 500, 4);
     shell.closeSubPath();
-    shell.applyTransform(juce::AffineTransform::scale(area.getWidth() / 1000.0f, area.getHeight() / 440.0f)
+    shell.applyTransform(juce::AffineTransform::scale(area.getWidth() / 1000.0f, area.getHeight() / 660.0f)
                              .translated(area.getX(), area.getY()));
 
     g.setColour(juce::Colour(0xff120d10));
@@ -342,9 +345,12 @@ public:
             PluginProcessor::rememberHardwarePanel(look.isHardware());
             updateAppearanceButton();
             resizePanel(height);
+            timerCallback();
         };
         configureGain(input, inputLabel, "Input Gain (dB)");
         configureGain(output, outputLabel, "Output Level (dB)");
+        output.setComponentID("pod-output-level");
+        outputLabel.setComponentID("pod-output-level-label");
         configureAdvanced();
         for (unsigned i = 0; i < pots.size(); ++i)
             configurePot(pots[i], i);
@@ -362,7 +368,8 @@ public:
             addChildComponent(dial);
             dial.setComponentID(i == ampSelector ? "pod-amp-dial" : "pod-effects-dial");
             dial.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-            dial.setRange(0, 15, 1);
+            dial.setRange(0, selectorDetents - 1, 1);
+            dial.setRotaryParameters(selectorStart, selectorStart + (selectorDetents - 1) * selectorStep, true);
             dial.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             dial.onValueChange = [this, i] {
                 if (view) {
@@ -370,6 +377,12 @@ public:
                     processor.postPanel(ControlEventKind::PanelSelector, i, view->layout.rawSelector[i][detent]);
                 }
             };
+            for (unsigned detent = 0; detent < selectorDetents; ++detent) {
+                auto& label = selectorLegends[i][detent];
+                addChildComponent(label);
+                label.setInterceptsMouseClicks(false, false);
+                label.setComponentID(juce::String(i == ampSelector ? "pod-amp-legend-" : "pod-effects-legend-") + juce::String(detent));
+            }
         }
         auto& amps = selectors[ampSelector].control;
         amps.addSectionHeading("Panel models");
@@ -488,14 +501,25 @@ private:
         appearance.setTooltip(hardware ? "Switch to the compact panel" : "Switch to the hardware panel");
         for (auto& dial : selectorDials)
             dial.setVisible(hardware);
+        for (auto& legend : selectorLegends)
+            for (auto& label : legend)
+                label.setVisible(hardware);
         output.setSliderStyle(hardware ? juce::Slider::RotaryHorizontalVerticalDrag : juce::Slider::LinearHorizontal);
         output.setTextBoxStyle(hardware ? juce::Slider::TextBoxBelow : juce::Slider::TextBoxRight,
                                false, hardware ? 60 : 72, hardware ? 25 : 26);
+        outputLabel.setText(hardware ? "Output Level" : "Output Level (dB)", juce::dontSendNotification);
         outputLabel.setJustificationType(hardware ? juce::Justification::centred : juce::Justification::centredLeft);
-        for (auto& selector : selectors) {
+        for (unsigned i = 0; i < selectors.size(); ++i) {
+            auto& selector = selectors[i];
             const auto alignment = hardware ? juce::Justification::centred : juce::Justification::centredLeft;
             selector.label.setJustificationType(alignment);
             selector.active.setJustificationType(alignment);
+            if (hardware)
+                selector.control.hidePopup();
+            selector.control.setVisible(!hardware);
+            const auto showLabel = !hardware || i != cabinetSelector;
+            selector.label.setVisible(showLabel);
+            selector.active.setVisible(showLabel);
         }
     }
 
@@ -510,7 +534,7 @@ private:
     juce::Rectangle<float> hardwareFace() const {
         const auto extra = advancedPanel.isVisible() ? advancedHeight : 0;
         const auto area = getLocalBounds().toFloat().reduced(10, 8).withTrimmedBottom(96.0f + extra);
-        constexpr float aspect = 1.65f;
+        constexpr float aspect = 1000.0f / 660.0f;
         return area.withSizeKeepingCentre(std::min(area.getWidth(), area.getHeight() * aspect),
                                           std::min(area.getHeight(), area.getWidth() / aspect));
     }
@@ -584,9 +608,9 @@ private:
                                           width * face.getWidth(), height * face.getHeight()).toNearestInt();
         };
         constexpr std::array arc{
-            juce::Point{0.148f, 0.350f}, juce::Point{0.274f, 0.206f}, juce::Point{0.417f, 0.148f},
-            juce::Point{0.583f, 0.148f}, juce::Point{0.726f, 0.206f}, juce::Point{0.852f, 0.350f},
-            juce::Point{0.895f, 0.582f}
+            juce::Point{0.148f, 0.350f}, juce::Point{0.267f, 0.206f}, juce::Point{0.417f, 0.143f},
+            juce::Point{0.583f, 0.143f}, juce::Point{0.724f, 0.206f}, juce::Point{0.852f, 0.350f},
+            juce::Point{0.895f, 0.566f}
         };
         for (unsigned i = 0; i < pots.size(); ++i) {
             auto cell = region(arc[i].x - 0.064f, arc[i].y - 0.055f, 0.128f, 0.228f);
@@ -594,7 +618,7 @@ private:
             pots[i].label.setBounds(cell.removeFromBottom(19));
             pots[i].slider.setBounds(cell);
         }
-        auto outputArea = region(0.038f, 0.527f, 0.134f, 0.198f);
+        auto outputArea = region(0.038f, 0.543f, 0.134f, 0.212f);
         outputLabel.setBounds(outputArea.removeFromBottom(19));
         output.setBounds(outputArea);
 
@@ -605,17 +629,33 @@ private:
         display.setBounds(screen);
         layoutButtons(controls);
 
-        layoutHardwareSelector(ampSelector, region(0.152f, 0.665f, 0.204f, 0.238f));
-        layoutHardwareSelector(effectsSelector, region(0.644f, 0.665f, 0.204f, 0.238f));
-        layoutSelector(selectors[cabinetSelector], region(0.402f, 0.638f, 0.196f, 0.140f));
+        layoutHardwareSelector(ampSelector, region(0.242f, 0.739f, 0.09f, 0.142f), face.getWidth());
+        layoutHardwareSelector(effectsSelector, region(0.665f, 0.739f, 0.09f, 0.142f), face.getWidth());
     }
 
-    void layoutHardwareSelector(unsigned i, juce::Rectangle<int> bounds) {
+    void layoutHardwareSelector(unsigned i, juce::Rectangle<int> bounds, float faceWidth) {
         auto& selector = selectors[i];
-        selector.label.setBounds(bounds.removeFromTop(18));
-        selector.active.setBounds(bounds.removeFromBottom(16));
-        selector.control.setBounds(bounds.removeFromBottom(26));
         selectorDials[i].setBounds(bounds);
+        const auto centre = bounds.getCentre();
+        const auto line = juce::roundToInt(faceWidth * 0.014f);
+        const auto width = juce::roundToInt(faceWidth * 0.155f);
+        const auto labelRadius = bounds.getWidth() * 0.45f + line * 0.6f;
+        for (unsigned detent = 0; detent < selectorDetents; ++detent) {
+            const auto side = detent < 8 ? -1 : 1;
+            const auto centred = detent == 0 || detent == 8;
+            const auto row = detent <= 8 ? 4 - static_cast<int>(detent) : static_cast<int>(detent) - 12;
+            const auto angle = selectorStart + detent * selectorStep;
+            const auto edge = juce::roundToInt(centre.x + std::sin(angle) * labelRadius) + 2 * side;
+            const auto x = centred ? centre.x - width / 2 : edge - (side < 0 ? width : 0);
+            auto& label = selectorLegends[i][detent];
+            label.setBorderSize({0, 0, 0, 0});
+            label.setFont(juce::FontOptions(line * 0.87f, juce::Font::bold));
+            label.setJustificationType(centred ? juce::Justification::centred :
+                                       side < 0 ? juce::Justification::centredRight : juce::Justification::centredLeft);
+            label.setBounds(x, centre.y + row * line - line / 2, width, line);
+        }
+        selector.label.setBounds(centre.x - width / 2, centre.y - 6 * line, width, line);
+        selector.active.setBounds(centre.x - width / 2, centre.y - 7 * line, width, line);
     }
 
     void layoutSelectors(juce::Rectangle<int> bounds) {
@@ -978,10 +1018,25 @@ private:
             auto& dial = selectorDials[i];
             dial.setEnabled(bool(view));
             dial.setTitle(selectors[i].control.getTitle());
-            if (!view || dial.isMouseButtonDown())
+            if (!view) {
+                for (auto& label : selectorLegends[i])
+                    label.setText({}, juce::dontSendNotification);
                 continue;
+            }
             const auto& state = view->state;
             const auto& layout = view->layout;
+            const auto amp = i == ampSelector;
+            const auto active = amp ? state.amp : tap ? state.cabinet : state.effect;
+            for (unsigned position = 0; position < selectorDetents; ++position) {
+                const auto model = amp ? (tap ? layout.upperAmps[position] : position)
+                                       : tap ? (position + selectorDetents - 1) % selectorDetents : layout.effects[position];
+                const auto* name = amp ? ampNames[model] : tap ? cabinetNames[model] : effectNames[model];
+                auto& label = selectorLegends[i][position];
+                label.setText(name, juce::dontSendNotification);
+                label.setColour(juce::Label::textColourId, juce::Colour(model == active ? cream : dim));
+            }
+            if (dial.isMouseButtonDown())
+                continue;
             auto detent = static_cast<int>(state.detents[i]);
             if (visualMode) {
                 if (i == ampSelector) {
@@ -1084,6 +1139,7 @@ private:
     std::array<Pot, 7> pots;
     std::array<Selector, 3> selectors;
     std::array<juce::Slider, 2> selectorDials;
+    std::array<std::array<juce::Label, selectorDetents>, 2> selectorLegends;
     std::array<juce::TextButton, 8> buttonControls;
     juce::Slider input, output;
     juce::SliderParameterAttachment inputAttachment, outputAttachment;
