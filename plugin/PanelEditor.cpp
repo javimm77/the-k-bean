@@ -48,8 +48,60 @@ constexpr int advancedHeight = 111;
 constexpr int hardwareHeight = 210, hardwareFooterHeight = 78;
 using AdvancedControl = PluginProcessor::AdvancedControl;
 
+class SelectorDial final : public juce::Slider {
+public:
+    SelectorDial() {
+        setSliderStyle(RotaryHorizontalVerticalDrag);
+        setRange(0, selectorDetents - 1, 1);
+        setRotaryParameters(selectorStart, selectorStart + selectorDetents * selectorStep, false);
+        setTextBoxStyle(NoTextBox, false, 0, 0);
+        setWantsKeyboardFocus(true);
+    }
+
+    // The full circle has 16 intervals, including the one from detent 15 back to 0.
+    double valueToProportionOfLength(double value) override { return value / selectorDetents; }
+    double proportionOfLengthToValue(double proportion) override {
+        return wrapDetent(juce::roundToInt(proportion * selectorDetents));
+    }
+
+    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override {
+        if (!isEnabled() || event.mods.isAnyMouseButtonDown())
+            return;
+        const auto delta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? -wheel.deltaX : wheel.deltaY;
+        if (delta == 0.0f || event.eventTime == lastWheelTime)
+            return;
+        lastWheelTime = event.eventTime;
+        const ScopedDragNotification drag(*this);
+        step((delta > 0) != wheel.isReversed ? 1 : -1);
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override {
+        if (!isEnabled() || key.getModifiers().isAnyModifierKeyDown())
+            return false;
+        if (key == juce::KeyPress::rightKey || key == juce::KeyPress::upKey)
+            step(1);
+        else if (key == juce::KeyPress::leftKey || key == juce::KeyPress::downKey)
+            step(-1);
+        else
+            return false;
+        return true;
+    }
+
+private:
+    static int wrapDetent(int detent) {
+        constexpr auto count = static_cast<int>(selectorDetents);
+        return (detent + count) % count;
+    }
+
+    void step(int direction) {
+        setValue(wrapDetent(static_cast<int>(getValue()) + direction), juce::sendNotificationSync);
+    }
+
+    juce::Time lastWheelTime;
+};
+
 void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float position,
-                      float start, float end, int steps, bool enabled) {
+                      float start, float end, bool cyclic, bool enabled) {
     const juce::Graphics::ScopedSaveState save(g);
     const auto centre = bounds.getCentre();
     const auto radius = std::min({bounds.getWidth() * 0.48f, bounds.getHeight() * 0.48f, 47.0f});
@@ -64,7 +116,9 @@ void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float po
     g.setColour(juce::Colour(0x65360d17));
     g.fillEllipse(dial.expanded(4).translated(0, 3));
     g.setColour(juce::Colour(0xfff1bea0));
-    for (int step = 0; step <= steps; ++step) {
+    const auto steps = cyclic ? selectorDetents : 10u;
+    const auto tickCount = cyclic ? steps : steps + 1;
+    for (unsigned step = 0; step < tickCount; ++step) {
         const auto tick = start + (end - start) * (static_cast<float>(step) / steps);
         const auto length = step % 5 == 0 ? 5.0f : 2.8f;
         g.drawLine({centre.getPointOnCircumference(radius - length, tick),
@@ -163,8 +217,8 @@ public:
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position,
                           float start, float end, juce::Slider& slider) override {
         if (hardware) {
-            const auto steps = slider.getInterval() == 1 && slider.getMaximum() == 15 ? 15 : 10;
-            drawHardwareKnob(g, juce::Rectangle<float>(x, y, width, height), position, start, end, steps, slider.isEnabled());
+            drawHardwareKnob(g, juce::Rectangle<float>(x, y, width, height), position, start, end,
+                             !slider.getRotaryParameters().stopAtEnd, slider.isEnabled());
             return;
         }
         const auto bounds = juce::Rectangle<float>(x, y, width, height).reduced(5);
@@ -367,10 +421,6 @@ public:
             auto& dial = selectorDials[i];
             addChildComponent(dial);
             dial.setComponentID(i == ampSelector ? "pod-amp-dial" : "pod-effects-dial");
-            dial.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-            dial.setRange(0, selectorDetents - 1, 1);
-            dial.setRotaryParameters(selectorStart, selectorStart + (selectorDetents - 1) * selectorStep, true);
-            dial.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             dial.onValueChange = [this, i] {
                 if (view) {
                     const auto detent = static_cast<unsigned>(selectorDials[i].getValue());
@@ -1138,7 +1188,7 @@ private:
     };
     std::array<Pot, 7> pots;
     std::array<Selector, 3> selectors;
-    std::array<juce::Slider, 2> selectorDials;
+    std::array<SelectorDial, 2> selectorDials;
     std::array<std::array<juce::Label, selectorDetents>, 2> selectorLegends;
     std::array<juce::TextButton, 8> buttonControls;
     juce::Slider input, output;
