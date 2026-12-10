@@ -23,9 +23,10 @@ constexpr unsigned maskShift = 8;
 constexpr TWord interruptMask = 3 << maskShift;
 constexpr TWord receiveFull = 1 << SHI::HCSR_HRFF;
 constexpr TWord receiveNotEmpty = 1 << SHI::HCSR_HRNE;
+constexpr TWord dma0ReadWait = 0x48f;
 constexpr std::uint64_t statsInterval = 1u << 24; // interpreted instructions between reports
 constexpr std::array<TWord, 8> shiWaits{0x5e, 0x63, 0x6a, 0x6f, 0x73, 0x7a, 0x7f, 0x86};
-constexpr std::array<TWord, 10> dma0Waits{0x310, 0x349, 0x374, 0x386, 0x3c9, 0x427, 0x42e, 0x44c, 0x482, 0x48f};
+constexpr std::array<TWord, 10> dma0Waits{0x310, 0x349, 0x374, 0x386, 0x3c9, 0x427, 0x42e, 0x44c, 0x482, dma0ReadWait};
 constexpr auto dma0WaitAt = [] {
     std::array<bool, dma0Waits.back() + 1> lookup{};
     for (const auto pc : dma0Waits)
@@ -204,11 +205,29 @@ void Mode1Timeline::advanceShiWait(Word pc) {
 }
 
 void Mode1Timeline::advanceDma0Wait(Word pc) {
-    // DTD0 may first be set even though a transfer has started. Group only
-    // failed polls with DTD0 already clear and a known next transition.
     const auto now = dma.cycleAt(dsp.getCycles());
-    if (now < checkAt && !dma.pendingLaunch() && dma.dma0Busy())
-        skippedDma0Polls += skipWaitPolls(pc, checkAt - now);
+    if (now < checkAt) {
+        if (!dma.pendingLaunch() && dma.dma0Busy())
+            skippedDma0Polls += skipWaitPolls(pc, checkAt - now);
+        return;
+    }
+    if (pc != dma0ReadWait || checkAt || !next || (!codec && !receiveRequested) ||
+        dma.pendingLaunch() || !dma.dma0Busy())
+        return;
+
+    const auto due = std::min(next->due, dma.nextTransition());
+    if (now >= due)
+        return;
+    // A pending interrupt suppresses the general checkpoint because arbitrary
+    // instructions can lower the mask. Failed JCLR polls leave it unchanged.
+    // The mask bits are in MR, outside the lazily evaluated condition codes.
+    const auto mask = (dsp.regs().sr.var & interruptMask) >> maskShift;
+    if (mask != 3) {
+        const auto priorities = peripherals.read(XIO_IPRP, Nop);
+        if ((codec && (priorities & 3) > mask) || (receiveRequested && ((priorities >> 2) & 3) > mask))
+            return;
+    }
+    skippedDma0Polls += skipWaitPolls(pc, due - now);
 }
 
 Mode1Timeline::Word Mode1Timeline::skipWaitPolls(Word pc, uint64_t cyclesUntilDeadline) {
