@@ -59,6 +59,8 @@ public:
     bool postAdvanced(AdvancedControl control, std::uint8_t value);
     bool visualPanel() const { return visual.load(std::memory_order_relaxed); }
     void setVisualPanel(bool enabled) { visual.store(enabled, std::memory_order_relaxed); }
+    static bool prefersHardwarePanel();
+    static void rememberHardwarePanel(bool enabled);
     bool bufferedAudio() const { return buffered.load(std::memory_order_relaxed); }
     void setBufferedAudio(bool enabled);
 

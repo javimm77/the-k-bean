@@ -42,7 +42,98 @@ constexpr unsigned tapMask = HeadlessArm::tapButtonMask;
 constexpr unsigned effectsSelector = 0, ampSelector = 1, cabinetSelector = 2;
 constexpr unsigned tunerLamp = 1u << 8, flatLamp = 1u << 9, sharpLamp = 1u << 10;
 constexpr int advancedHeight = 111;
+constexpr int hardwareHeight = 100;
 using AdvancedControl = PluginProcessor::AdvancedControl;
+
+void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float position,
+                      float start, float end, bool enabled) {
+    const juce::Graphics::ScopedSaveState save(g);
+    const auto centre = bounds.getCentre();
+    const auto radius = std::min({bounds.getWidth() * 0.43f, bounds.getHeight() * 0.43f, 47.0f});
+    if (radius < 8.0f)
+        return;
+    g.setOpacity(enabled ? 1.0f : 0.48f);
+    const auto ring = juce::Rectangle<float>(2 * radius, 2 * radius).withCentre(centre);
+    const auto dial = ring.reduced(radius * 0.22f);
+    const auto cap = dial.reduced(radius * 0.18f);
+    const auto angle = start + position * (end - start);
+
+    g.setColour(juce::Colour(0x65360d17));
+    g.fillEllipse(dial.expanded(4).translated(0, 3));
+    g.setColour(juce::Colour(0xfff1bea0));
+    for (int step = 0; step <= 10; ++step) {
+        const auto tick = start + (end - start) * (step / 10.0f);
+        const auto length = step % 5 == 0 ? 5.0f : 2.8f;
+        g.drawLine({centre.getPointOnCircumference(radius - length, tick),
+                    centre.getPointOnCircumference(radius, tick)}, step % 5 == 0 ? 1.5f : 1.0f);
+    }
+
+    auto skirt = juce::ColourGradient(juce::Colour(0xff535050), dial.getCentreX(), dial.getY(),
+                                     juce::Colour(0xff161418), dial.getCentreX(), dial.getBottom(), false);
+    skirt.addColour(0.55, juce::Colour(0xff28262a));
+    g.setGradientFill(skirt);
+    g.fillEllipse(dial);
+    g.setColour(juce::Colour(0xff1a1519));
+    g.drawEllipse(dial, 1.2f);
+    g.setColour(juce::Colour(0xff635c58));
+    for (int rib = 0; rib < 36; ++rib) {
+        const auto edge = rib * juce::MathConstants<float>::twoPi / 36.0f;
+        g.drawLine({centre.getPointOnCircumference(cap.getWidth() * 0.5f, edge),
+                    centre.getPointOnCircumference(dial.getWidth() * 0.5f - 1.5f, edge)}, 0.85f);
+    }
+
+    auto face = juce::ColourGradient(juce::Colour(0xff736b63), cap.getTopLeft(),
+                                    juce::Colour(0xff262329), cap.getBottomRight(), false);
+    face.addColour(0.36, juce::Colour(0xff494346));
+    g.setGradientFill(face);
+    g.fillEllipse(cap);
+    g.setColour(juce::Colour(0xff968575));
+    g.drawEllipse(cap, 0.9f);
+    g.setColour(juce::Colour(0xffffd6a5));
+    g.drawLine({centre.getPointOnCircumference(radius * 0.31f, angle),
+                centre.getPointOnCircumference(radius * 0.58f, angle)}, 3.0f);
+}
+
+void drawHardwareEnclosure(juce::Graphics& g, juce::Rectangle<float> area) {
+    juce::Path shell;
+    shell.startNewSubPath(58, 76);
+    shell.cubicTo(98, 8, 201, 2, 296, 22);
+    shell.cubicTo(426, 49, 543, 56, 676, 22);
+    shell.cubicTo(792, -4, 908, 14, 951, 85);
+    shell.cubicTo(1025, 194, 993, 323, 938, 384);
+    shell.cubicTo(873, 453, 768, 431, 630, 414);
+    shell.cubicTo(500, 399, 425, 409, 320, 427);
+    shell.cubicTo(195, 449, 94, 433, 50, 365);
+    shell.cubicTo(-9, 285, 10, 161, 58, 76);
+    shell.closeSubPath();
+    shell.applyTransform(juce::AffineTransform::scale(area.getWidth() / 1000.0f, area.getHeight() / 440.0f)
+                             .translated(area.getX(), area.getY()));
+
+    g.setColour(juce::Colour(0xff120d10));
+    g.fillPath(shell, juce::AffineTransform::translation(0, 5));
+    auto enamel = juce::ColourGradient(juce::Colour(0xffeb7160), area.getCentreX(), area.getY(),
+                                      juce::Colour(0xff51131e), area.getCentreX(), area.getBottom(), false);
+    enamel.addColour(0.16, juce::Colour(0xffbf4946));
+    enamel.addColour(0.48, juce::Colour(0xff912a37));
+    enamel.addColour(0.86, juce::Colour(0xff761c2b));
+    g.setGradientFill(enamel);
+    g.fillPath(shell);
+    g.setColour(juce::Colour(0xff5d2430));
+    g.strokePath(shell, juce::PathStrokeType(4.0f));
+    g.setColour(juce::Colour(0xffe89071));
+    g.strokePath(shell, juce::PathStrokeType(1.0f));
+
+    for (float x : {0.037f, 0.963f}) {
+        const auto screw = juce::Rectangle<float>(8, 8).withCentre(
+            {area.getX() + area.getWidth() * x, area.getCentreY()});
+        g.setColour(juce::Colour(0xff471925));
+        g.fillEllipse(screw.expanded(1.5f));
+        g.setGradientFill({juce::Colour(0xffd0a589), screw.getTopLeft(), juce::Colour(0xff684854), screw.getBottomRight(), false});
+        g.fillEllipse(screw);
+        g.setColour(juce::Colour(0xff382632));
+        g.drawLine(screw.getX() + 2, screw.getBottom() - 2, screw.getRight() - 2, screw.getY() + 2, 1.2f);
+    }
+}
 
 class PanelLook final : public juce::LookAndFeel_V4 {
 public:
@@ -59,6 +150,9 @@ public:
         setColour(juce::TextButton::textColourOffId, juce::Colour(cream));
     }
 
+    bool isHardware() const { return hardware; }
+    void setHardware(bool enabled) { hardware = enabled; }
+
     juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) override {
         auto options = LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label);
         if (box.getComponentID() == "pod-amp")
@@ -68,6 +162,10 @@ public:
 
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position,
                           float start, float end, juce::Slider& slider) override {
+        if (hardware) {
+            drawHardwareKnob(g, juce::Rectangle<float>(x, y, width, height), position, start, end, slider.isEnabled());
+            return;
+        }
         const auto bounds = juce::Rectangle<float>(x, y, width, height).reduced(5);
         const auto center = bounds.getCentre();
         const auto radius = std::min(bounds.getWidth(), bounds.getHeight()) / 2;
@@ -94,6 +192,26 @@ public:
         g.drawLine({center.getPointOnCircumference(radius * 0.27f, angle),
                     center.getPointOnCircumference(radius - 10, angle)}, 2.5f);
     }
+
+    void drawButtonBackground(juce::Graphics& g, juce::Button& button, const juce::Colour& colour,
+                              bool highlighted, bool down) override {
+        if (!hardware) {
+            LookAndFeel_V4::drawButtonBackground(g, button, colour, highlighted, down);
+            return;
+        }
+        const auto bounds = button.getLocalBounds().toFloat().reduced(1.0f);
+        const auto base = colour.brighter(highlighted ? 0.4f : 0.15f).withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.64f);
+        g.setColour(juce::Colour(0xff28131b));
+        g.fillRoundedRectangle(bounds, 6);
+        const auto cap = bounds.reduced(1.3f).translated(0, down ? 0.6f : -0.5f);
+        g.setGradientFill({base.brighter(0.55f), cap.getTopLeft(), base.darker(0.35f), cap.getBottomLeft(), false});
+        g.fillRoundedRectangle(cap, 5);
+        g.setColour(juce::Colour(button.hasKeyboardFocus(false) ? accent : 0xff896158));
+        g.drawRoundedRectangle(cap, 5, 0.8f);
+    }
+
+private:
+    bool hardware = false;
 };
 
 class Display final : public juce::Component {
@@ -188,6 +306,7 @@ public:
         : AudioProcessorEditor(owner), processor(owner),
           inputAttachment(owner.inputGainParameter(), input),
           outputAttachment(owner.outputLevelParameter(), output) {
+        look.setHardware(PluginProcessor::prefersHardwarePanel());
         setLookAndFeel(&look);
         setWantsKeyboardFocus(true);
         setFocusContainerType(FocusContainerType::keyboardFocusContainer);
@@ -216,6 +335,17 @@ public:
             processor.setVisualPanel(!processor.visualPanel());
             timerCallback();
         };
+        addAndMakeVisible(appearance);
+        appearance.setComponentID("pod-panel-appearance");
+        appearance.setTitle("Panel appearance");
+        appearance.onClick = [this] {
+            const auto height = getHeight() + (look.isHardware() ? -hardwareHeight : hardwareHeight);
+            look.setHardware(!look.isHardware());
+            PluginProcessor::rememberHardwarePanel(look.isHardware());
+            updateAppearanceButton();
+            resizePanel(height);
+        };
+        updateAppearanceButton();
         configureGain(input, inputLabel, "Input Gain (dB)");
         configureGain(output, outputLabel, "Output Level (dB)");
         configureAdvanced();
@@ -269,8 +399,8 @@ public:
                 processor.postPanel(ControlEventKind::PanelDigitalBit, 1, !(view->state.digital & 2));
         };
         setResizable(true, true);
-        setResizeLimits(880, 385, 1260, 620);
-        setSize(924, 418);
+        setSize(924, 418 + (look.isHardware() ? hardwareHeight : 0));
+        resizePanel(getHeight());
         timerCallback();
         startTimerHz(30);
     }
@@ -286,6 +416,10 @@ public:
 
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xff21191c));
+        if (look.isHardware()) {
+            paintHardware(g);
+            return;
+        }
         const auto face = getLocalBounds().toFloat().reduced(8);
         g.setGradientFill({juce::Colour(0xffaa343f), face.getTopLeft(), juce::Colour(0xff651f2b), face.getBottomRight(), false});
         g.fillRoundedRectangle(face, 20);
@@ -303,43 +437,13 @@ public:
 
     void resized() override {
         auto bounds = getLocalBounds().reduced(28, 20);
-        auto header = bounds.removeFromTop(58);
-        header.removeFromLeft(178);
-        auto firmwareArea = header.removeFromRight(164).withTrimmedTop(8);
-        locate.setBounds(firmwareArea.removeFromTop(37).reduced(0, 2));
-        firmwareError.setBounds(firmwareArea);
-        display.setBounds(header.removeFromLeft(164).reduced(2, 0));
-        visual.setBounds(header.removeFromLeft(86).reduced(2, 12));
-        power.setBounds(header.removeFromLeft(104).reduced(4, 12));
-        indicators.setBounds(header.withSizeKeepingCentre(124, header.getHeight()));
-        bounds.removeFromTop(10);
         if (advancedPanel.isVisible())
             layoutAdvanced(bounds.removeFromBottom(advancedHeight));
-        auto bottom = bounds.removeFromBottom(42);
-        advanced.setBounds(bottom.removeFromRight(104).reduced(4, 7));
-        const auto gainWidth = (bottom.getWidth() - 223) / 2;
-        layoutGain(bottom.removeFromLeft(gainWidth), input, inputLabel);
-        layoutGain(bottom.removeFromLeft(gainWidth), output, outputLabel);
-        air.setBounds(bottom.removeFromLeft(115).reduced(4, 7));
-        stereo.setBounds(bottom.removeFromLeft(108).reduced(4, 7));
-        auto switching = bounds.removeFromBottom(82);
-        auto selectorArea = switching.removeFromLeft(switching.getWidth() * 60 / 100);
-        const auto selectorWidth = selectorArea.getWidth() / 3;
-        layoutSelector(selectors[ampSelector], selectorArea.removeFromLeft(selectorWidth));
-        layoutSelector(selectors[cabinetSelector], selectorArea.removeFromLeft(selectorWidth));
-        layoutSelector(selectors[effectsSelector], selectorArea);
-        for (unsigned row = 0; row < 2; ++row) {
-            auto line = switching.removeFromTop(38);
-            for (unsigned col = 0; col < 4; ++col)
-                buttonControls[row * 4 + col].setBounds(line.removeFromLeft(line.getWidth() / (4 - col)).reduced(3, 4));
-        }
-        bounds.removeFromBottom(12);
-        for (unsigned i = 0; i < pots.size(); ++i) {
-            auto cell = bounds.removeFromLeft(bounds.getWidth() / (pots.size() - i)).reduced(4, 0);
-            pots[i].label.setBounds(cell.removeFromTop(25));
-            pots[i].active.setBounds(cell.removeFromBottom(24));
-            pots[i].slider.setBounds(cell);
-        }
+        layoutFooter(bounds.removeFromBottom(42));
+        if (look.isHardware())
+            layoutHardware(bounds);
+        else
+            layoutCompact(bounds);
     }
 
 private:
@@ -364,6 +468,124 @@ private:
         }
     };
 
+    void updateAppearanceButton() {
+        appearance.setButtonText(look.isHardware() ? "Compact" : "Hardware");
+        appearance.setTooltip(look.isHardware() ? "Switch to the compact panel" : "Switch to the hardware panel");
+    }
+
+    void resizePanel(int height) {
+        const auto extra = (look.isHardware() ? hardwareHeight : 0) + (advancedPanel.isVisible() ? advancedHeight : 0);
+        setResizeLimits(880, 385 + extra, 1260, 620 + extra);
+        setSize(getWidth(), height);
+        resized();
+        repaint();
+    }
+
+    void paintHardware(juce::Graphics& g) const {
+        const auto extra = advancedPanel.isVisible() ? advancedHeight : 0;
+        const auto area = getLocalBounds().toFloat().reduced(10, 7).withTrimmedBottom(63.0f + extra);
+        drawHardwareEnclosure(g, area);
+
+        const auto drawInset = [&g](juce::Rectangle<int> bounds) {
+            const auto inset = bounds.toFloat();
+            g.setColour(juce::Colour(0x632a141c));
+            g.fillRoundedRectangle(inset, 12);
+            g.setColour(juce::Colour(0x8be99a76));
+            g.drawRoundedRectangle(inset, 12, 0.9f);
+        };
+        drawInset(pots.front().label.getBounds().getUnion(pots.back().active.getBounds()).expanded(6, 3));
+        drawInset(selectors[ampSelector].label.getBounds().getUnion(selectors[effectsSelector].active.getBounds()).expanded(5, 2));
+        drawInset(buttonControls.front().getBounds().getUnion(buttonControls.back().getBounds()).expanded(6, 5));
+
+        auto badge = hardwareTitle;
+        g.setColour(juce::Colour(cream));
+        g.setFont(juce::FontOptions(29.0f, juce::Font::bold));
+        g.drawFittedText(processor.getName(), badge.removeFromTop(35), juce::Justification::centredLeft, 1);
+        g.setColour(juce::Colour(0xfff0c1a8));
+        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        g.drawText("AMP & EFFECTS PROCESSOR", badge, juce::Justification::centredLeft);
+
+        g.setColour(juce::Colour(0xff503039));
+        if (extra)
+            g.drawHorizontalLine(getHeight() - extra - 20, 28.0f, static_cast<float>(getWidth() - 28));
+    }
+
+    void layoutFooter(juce::Rectangle<int> bottom) {
+        advanced.setBounds(bottom.removeFromRight(104).reduced(4, 7));
+        const auto gainWidth = (bottom.getWidth() - 223) / 2;
+        layoutGain(bottom.removeFromLeft(gainWidth), input, inputLabel);
+        layoutGain(bottom.removeFromLeft(gainWidth), output, outputLabel);
+        air.setBounds(bottom.removeFromLeft(115).reduced(4, 7));
+        stereo.setBounds(bottom.removeFromLeft(108).reduced(4, 7));
+    }
+
+    void layoutCompact(juce::Rectangle<int> bounds) {
+        auto header = bounds.removeFromTop(58);
+        auto brand = header.removeFromLeft(178);
+        appearance.setBounds(brand.removeFromBottom(22).removeFromLeft(106));
+        auto firmwareArea = header.removeFromRight(164).withTrimmedTop(8);
+        locate.setBounds(firmwareArea.removeFromTop(37).reduced(0, 2));
+        firmwareError.setBounds(firmwareArea);
+        display.setBounds(header.removeFromLeft(164).reduced(2, 0));
+        visual.setBounds(header.removeFromLeft(86).reduced(2, 12));
+        power.setBounds(header.removeFromLeft(104).reduced(4, 12));
+        indicators.setBounds(header.withSizeKeepingCentre(124, header.getHeight()));
+        bounds.removeFromTop(10);
+        auto switching = bounds.removeFromBottom(82);
+        layoutSelectors(switching.removeFromLeft(switching.getWidth() * 60 / 100));
+        layoutButtons(switching.withHeight(76));
+        bounds.removeFromBottom(12);
+        layoutPots(bounds);
+    }
+
+    void layoutHardware(juce::Rectangle<int> bounds) {
+        bounds.reduce(30, 0);
+        bounds.removeFromTop(22);
+        bounds.removeFromBottom(44);
+        auto header = bounds.removeFromTop(94);
+        auto brand = header.removeFromLeft(header.getWidth() / 3).withTrimmedLeft(26);
+        hardwareTitle = brand.removeFromTop(58);
+        visual.setBounds(brand.removeFromLeft(92).reduced(0, 5));
+        appearance.setBounds(brand.removeFromLeft(115).reduced(4, 5));
+        auto status = header.removeFromRight(181).withTrimmedRight(23);
+        locate.setBounds(status.removeFromTop(34));
+        firmwareError.setBounds(status.removeFromTop(24));
+        power.setBounds(status.removeFromTop(34).withSizeKeepingCentre(96, 29));
+        auto screen = header.withSizeKeepingCentre(178, header.getHeight());
+        display.setBounds(screen.removeFromTop(55));
+        indicators.setBounds(screen.withSizeKeepingCentre(133, 44).translated(0, -3));
+        bounds.removeFromTop(11);
+        auto switching = bounds.removeFromBottom(79).reduced(19, 0);
+        auto selectorsArea = switching.removeFromLeft(switching.getWidth() * 58 / 100);
+        layoutSelectors(selectorsArea.withTrimmedRight(10));
+        layoutButtons(switching.withTrimmedLeft(9));
+        layoutPots(bounds.withTrimmedBottom(15));
+    }
+
+    void layoutSelectors(juce::Rectangle<int> bounds) {
+        const auto width = bounds.getWidth() / 3;
+        layoutSelector(selectors[ampSelector], bounds.removeFromLeft(width));
+        layoutSelector(selectors[cabinetSelector], bounds.removeFromLeft(width));
+        layoutSelector(selectors[effectsSelector], bounds);
+    }
+
+    void layoutButtons(juce::Rectangle<int> bounds) {
+        for (unsigned row = 0; row < 2; ++row) {
+            auto line = bounds.removeFromTop(bounds.getHeight() / (2 - row));
+            for (unsigned col = 0; col < 4; ++col)
+                buttonControls[row * 4 + col].setBounds(line.removeFromLeft(line.getWidth() / (4 - col)).reduced(3, 4));
+        }
+    }
+
+    void layoutPots(juce::Rectangle<int> bounds) {
+        for (unsigned i = 0; i < pots.size(); ++i) {
+            auto cell = bounds.removeFromLeft(bounds.getWidth() / (pots.size() - i)).reduced(4, 0);
+            pots[i].label.setBounds(cell.removeFromTop(25));
+            pots[i].active.setBounds(cell.removeFromBottom(24));
+            pots[i].slider.setBounds(cell);
+        }
+    }
+
     void configureAdvanced() {
         addAndMakeVisible(advanced);
         addChildComponent(advancedPanel);
@@ -372,12 +594,9 @@ private:
         advanced.onClick = [this] {
             const auto show = !advancedPanel.isVisible();
             const auto height = getHeight() + (show ? advancedHeight : -advancedHeight);
-            const auto extra = show ? advancedHeight : 0;
             advancedPanel.setVisible(show);
             advanced.setToggleState(show, juce::dontSendNotification);
-            setResizeLimits(880, 385 + extra, 1260, 620 + extra);
-            setSize(getWidth(), height);
-            resized();
+            resizePanel(height);
         };
         advancedPanel.addAndMakeVisible(reverbTypeLabel);
         reverbTypeLabel.setText("Reverb Type", juce::dontSendNotification);
@@ -765,7 +984,7 @@ private:
     PluginProcessor& processor;
     PanelLook look;
     juce::Label firmwareError, inputLabel, outputLabel;
-    juce::TextButton locate{"Locate firmware..."}, visual, air, stereo, power, advanced{"Advanced"};
+    juce::TextButton locate{"Locate firmware..."}, visual, air, stereo, power, advanced{"Advanced"}, appearance;
     Display display;
     Indicators indicators;
     juce::Component advancedPanel;
@@ -786,6 +1005,7 @@ private:
     std::optional<PluginProcessor::PanelView> view;
     std::optional<bool> effectsMenuTap;
     std::optional<std::uint32_t> tapBlinkStart;
+    juce::Rectangle<int> hardwareTitle;
     std::uint64_t tapLedChangedAt = 0;
     unsigned mouseButtons = 0, keyButtons = 0, sentButtons = 0;
 };

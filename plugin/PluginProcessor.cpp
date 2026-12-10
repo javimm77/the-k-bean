@@ -18,6 +18,7 @@ constexpr auto gainStateSize = editorSignature.size() + sizeof(float);
 constexpr auto editorStateSize = gainStateSize + sizeof(float) + 1;
 constexpr auto powerStateSize = editorStateSize + 1;
 constexpr auto bufferStateSize = powerStateSize + 1;
+constexpr auto hardwarePanelKey = "hardwarePanel";
 
 std::mutex preferencesGate;
 
@@ -42,6 +43,19 @@ void rememberFirmware(const juce::File& file) {
 } // namespace
 
 const juce::String PluginProcessor::getName() const { return JucePlugin_Name; }
+
+bool PluginProcessor::prefersHardwarePanel() {
+    std::scoped_lock lock(preferencesGate);
+    const juce::PropertiesFile settings(firmwareSettingsFile(), {});
+    return settings.getBoolValue(hardwarePanelKey, false);
+}
+
+void PluginProcessor::rememberHardwarePanel(bool enabled) {
+    std::scoped_lock lock(preferencesGate);
+    juce::PropertiesFile settings(firmwareSettingsFile(), {});
+    settings.setValue(hardwarePanelKey, enabled);
+    settings.saveIfNeeded();
+}
 
 PluginProcessor::PluginProcessor()
     : AudioProcessor(BusesProperties().withInput("Guitar", juce::AudioChannelSet::mono(), true)
