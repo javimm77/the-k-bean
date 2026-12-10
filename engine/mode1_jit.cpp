@@ -15,7 +15,7 @@ namespace {
 // Half-open P ranges from the mode-1 disassembly. These spans use internal
 // X/Y, leave interrupt priority alone and exclude the three traced stores.
 // Vector entries, DO/RTI, peripheral accesses and calls stay interpreted.
-struct Span { TWord start, end; };
+struct Span { TWord start, end; bool sampleOk = false; };
 constexpr Span spans[]{
     {0x09e, 0x0a1},
     // The DO ends at $a7. Keep that store interpreted for the gain trace.
@@ -39,7 +39,7 @@ constexpr Span spans[]{
     {Mode1Jit::springLoopStart, 0x3f2},
     {0x3f3, 0x3f9}, {0x3fb, 0x3ff}, {0x3ff, 0x406}, {0x406, 0x425},
     {0x429, 0x42c}, {0x430, 0x43f}, {0x44e, 0x454},
-    {0x45c, 0x466}, {0x467, 0x477}, {0x478, 0x47f}, {0x486, 0x48a},
+    {0x45c, 0x466}, {0x467, 0x477}, {0x478, 0x47f}, {0x486, 0x48a, true}, // a,y:(r3) is the only write; $487-$489 only read.
     // The immediate REP and its ADD can fit after the previous DMA0 stage.
     {Mode1Jit::dma0AddressRepeat, 0x48c},
 };
@@ -53,9 +53,10 @@ constexpr Span spans[]{
 
 Mode1Jit::Mode1Jit(DSP& dsp) : dsp(dsp), firstInstruction(dsp.getInstructionCounter()) {
 #if (defined(HAVE_X86_64) || defined(HAVE_ARM64)) && defined(DSP56K_FORCE_INTERPRETER)
-    for (const auto& [start, end] : spans) {
+    for (const auto& [start, end, sampleOk] : spans) {
         auto& block = blocks[start];
         block.end = end;
+        block.sampleOk = sampleOk;
         unsigned repeat = 1;
         for (auto pc = start; pc < end;) {
             const auto op = dsp.memory().get(MemArea_P, pc);

@@ -17,7 +17,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
-        "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0"
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0",
+        "THEKBEAN_PGO_PROFILE": "${sourceDir}/tools/pgo/macos-arm64.profdata"
       }
     },
     {

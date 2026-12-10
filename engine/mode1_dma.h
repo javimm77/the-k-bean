@@ -36,6 +36,11 @@ public:
     bool pendingLaunch() const { return launchPending; }
     bool dma0Busy() const;
     uint64_t nextTransition() const;
+    // Like nextTransition, without the DSTR status flip. Only a DSTR read can
+    // observe that flip, so code that makes no peripheral access may run past it.
+    uint64_t nextMemoryTransition() const;
+    // Same, treating the sample of an internal source word as not happening yet.
+    uint64_t nextTransitionAfterSourceSample() const;
     unsigned scheduledChannel() const { return lastChannel; }
     const auto& clearCycles() const { return bulkCycles; }
     uint64_t profiledTransferNs() const { return transferNs[0] + transferNs[1]; }

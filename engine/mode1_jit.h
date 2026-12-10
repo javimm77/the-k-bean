@@ -31,6 +31,10 @@ public:
             return 0;
         return block.cycles;
     }
+    // True for a span whose only memory write is its first instruction. A DMA0
+    // source sample falling inside it reads the same word whether it happens
+    // after that instruction or after the whole span.
+    bool allowsDmaSampleInside(Word pc) const { return pc < blocks.size() && blocks[pc].sampleOk; }
     Word execute(Word pc);
     auto counts() const {
         return std::array{executions, instructions, dspInstructions()};
@@ -40,6 +44,7 @@ private:
     struct Block {
         Word end = 0, last = 0;
         unsigned decoded = 0, instructions = 0, cycles = 0;
+        bool sampleOk = false;
     };
 
     std::uint64_t dspInstructions() const;

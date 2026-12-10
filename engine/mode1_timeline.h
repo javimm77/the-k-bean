@@ -4,6 +4,7 @@
 #include "mode1_jit.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -83,6 +84,7 @@ private:
     bool dispatch(Word pc, uint64_t cycle);
     void handle(Word vector, Word resume, unsigned priority, uint64_t due, uint64_t cycle);
     Word tryJit(std::optional<Word> loopLast = std::nullopt);
+    void writeJitStats();
     void advanceShiWait(Word pc);
     void advanceDma0Wait(Word pc);
     Word skipWaitPolls(Word pc, uint64_t cyclesUntilDeadline);
@@ -99,6 +101,14 @@ private:
     const bool trace;
     const bool jit;
     const bool profileExecution;
+    // KBEAN_JIT_STATS=<file> samples how much of the DSP runs as JIT blocks.
+    const char* statsPath = nullptr;
+    bool stats = false;
+    std::uint64_t interpreted = 0, nextStatsReport = 0;
+    // not ready/booting, no span at this PC, DMA clear bypass, deadline rejection, entered
+    std::array<std::uint64_t, 5> tryOutcomes{};
+    std::array<std::uint64_t, 0x1000> interpretedPcs{};
+    std::chrono::steady_clock::time_point statsStart;
     std::function<void()> resetDsp;
     std::function<Word(Word)> bootWord;
     Word idlePc = 0x50;
@@ -106,6 +116,8 @@ private:
     uint64_t codecReadyCycle = 0;
     uint64_t instructionsBeforeReset = 0;
     std::optional<Mode1Jit> recompiler;
+    // PCs where tryJit can run a span or fast-forward a wait; see TimelineHooks.
+    std::array<std::uint8_t, 0x1000> loopMask{};
     std::uint64_t checkAt = 0;
     std::uint64_t skippedShiPolls = 0;
     std::uint64_t skippedDma0Polls = 0;

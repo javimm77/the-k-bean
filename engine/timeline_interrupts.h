@@ -2,6 +2,8 @@
 
 #include "dsp56kEmu/types.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <utility>
 
@@ -17,9 +19,13 @@ public:
     // Return the last executed instruction, or zero to run the interpreter.
     using LoopBlock = std::function<dsp56k::TWord(dsp56k::TWord)>;
 
-    TimelineHooks(const dsp56k::DSP& core, Interrupt interrupt, LoopBlock loopBlock)
+    // loopMask has a nonzero byte for each PC where loopBlock can do anything. The
+    // interpreter skips the call (and its std::function dispatch) everywhere else.
+    TimelineHooks(const dsp56k::DSP& core, Interrupt interrupt, LoopBlock loopBlock,
+                  const std::uint8_t* loopMask = nullptr, std::size_t loopMaskSize = 0)
         : core(core), interrupt(std::move(interrupt)), loopBlock(std::move(loopBlock)),
-          previous(std::exchange(active, this)) {}
+          mask(loopMask), maskSize(loopMaskSize), previous(std::exchange(active, this)) {}
+    bool wants(dsp56k::TWord pc) const { return pc < maskSize && mask[pc]; }
     ~TimelineHooks() { active = previous; }
     TimelineHooks(const TimelineHooks&) = delete;
     TimelineHooks& operator=(const TimelineHooks&) = delete;
@@ -30,6 +36,8 @@ public:
     inline static thread_local const TimelineHooks* active = nullptr;
 
 private:
+    const std::uint8_t* mask;
+    std::size_t maskSize;
     const TimelineHooks* previous;
 };
 
