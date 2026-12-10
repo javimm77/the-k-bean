@@ -42,14 +42,14 @@ constexpr unsigned tapMask = HeadlessArm::tapButtonMask;
 constexpr unsigned effectsSelector = 0, ampSelector = 1, cabinetSelector = 2;
 constexpr unsigned tunerLamp = 1u << 8, flatLamp = 1u << 9, sharpLamp = 1u << 10;
 constexpr int advancedHeight = 111;
-constexpr int hardwareHeight = 100;
+constexpr int hardwareHeight = 210, hardwareFooterHeight = 78;
 using AdvancedControl = PluginProcessor::AdvancedControl;
 
 void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float position,
-                      float start, float end, bool enabled) {
+                      float start, float end, int steps, bool enabled) {
     const juce::Graphics::ScopedSaveState save(g);
     const auto centre = bounds.getCentre();
-    const auto radius = std::min({bounds.getWidth() * 0.43f, bounds.getHeight() * 0.43f, 47.0f});
+    const auto radius = std::min({bounds.getWidth() * 0.48f, bounds.getHeight() * 0.48f, 47.0f});
     if (radius < 8.0f)
         return;
     g.setOpacity(enabled ? 1.0f : 0.48f);
@@ -61,8 +61,8 @@ void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float po
     g.setColour(juce::Colour(0x65360d17));
     g.fillEllipse(dial.expanded(4).translated(0, 3));
     g.setColour(juce::Colour(0xfff1bea0));
-    for (int step = 0; step <= 10; ++step) {
-        const auto tick = start + (end - start) * (step / 10.0f);
+    for (int step = 0; step <= steps; ++step) {
+        const auto tick = start + (end - start) * (static_cast<float>(step) / steps);
         const auto length = step % 5 == 0 ? 5.0f : 2.8f;
         g.drawLine({centre.getPointOnCircumference(radius - length, tick),
                     centre.getPointOnCircumference(radius, tick)}, step % 5 == 0 ? 1.5f : 1.0f);
@@ -89,6 +89,14 @@ void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float po
     g.fillEllipse(cap);
     g.setColour(juce::Colour(0xff968575));
     g.drawEllipse(cap, 0.9f);
+    juce::Path grip;
+    grip.addRoundedRectangle(centre.x - radius * 0.19f, centre.y - radius * 0.55f,
+                             radius * 0.38f, radius * 0.95f, 3.0f);
+    grip.applyTransform(juce::AffineTransform::rotation(angle, centre.x, centre.y));
+    g.setColour(juce::Colour(0xff2e2a2d));
+    g.fillPath(grip);
+    g.setColour(juce::Colour(0xff686064));
+    g.strokePath(grip, juce::PathStrokeType(0.8f));
     g.setColour(juce::Colour(0xffffd6a5));
     g.drawLine({centre.getPointOnCircumference(radius * 0.31f, angle),
                 centre.getPointOnCircumference(radius * 0.58f, angle)}, 3.0f);
@@ -96,15 +104,15 @@ void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float po
 
 void drawHardwareEnclosure(juce::Graphics& g, juce::Rectangle<float> area) {
     juce::Path shell;
-    shell.startNewSubPath(58, 76);
-    shell.cubicTo(98, 8, 201, 2, 296, 22);
-    shell.cubicTo(426, 49, 543, 56, 676, 22);
-    shell.cubicTo(792, -4, 908, 14, 951, 85);
-    shell.cubicTo(1025, 194, 993, 323, 938, 384);
-    shell.cubicTo(873, 453, 768, 431, 630, 414);
-    shell.cubicTo(500, 399, 425, 409, 320, 427);
-    shell.cubicTo(195, 449, 94, 433, 50, 365);
-    shell.cubicTo(-9, 285, 10, 161, 58, 76);
+    shell.startNewSubPath(58, 146);
+    shell.cubicTo(152, 49, 331, 4, 500, 4);
+    shell.cubicTo(670, 4, 849, 49, 942, 146);
+    shell.cubicTo(1024, 229, 1004, 343, 955, 395);
+    shell.cubicTo(901, 451, 793, 444, 704, 411);
+    shell.cubicTo(615, 378, 568, 355, 500, 355);
+    shell.cubicTo(432, 355, 385, 378, 296, 411);
+    shell.cubicTo(207, 444, 99, 451, 45, 395);
+    shell.cubicTo(-4, 343, -24, 229, 58, 146);
     shell.closeSubPath();
     shell.applyTransform(juce::AffineTransform::scale(area.getWidth() / 1000.0f, area.getHeight() / 440.0f)
                              .translated(area.getX(), area.getY()));
@@ -122,17 +130,6 @@ void drawHardwareEnclosure(juce::Graphics& g, juce::Rectangle<float> area) {
     g.strokePath(shell, juce::PathStrokeType(4.0f));
     g.setColour(juce::Colour(0xffe89071));
     g.strokePath(shell, juce::PathStrokeType(1.0f));
-
-    for (float x : {0.037f, 0.963f}) {
-        const auto screw = juce::Rectangle<float>(8, 8).withCentre(
-            {area.getX() + area.getWidth() * x, area.getCentreY()});
-        g.setColour(juce::Colour(0xff471925));
-        g.fillEllipse(screw.expanded(1.5f));
-        g.setGradientFill({juce::Colour(0xffd0a589), screw.getTopLeft(), juce::Colour(0xff684854), screw.getBottomRight(), false});
-        g.fillEllipse(screw);
-        g.setColour(juce::Colour(0xff382632));
-        g.drawLine(screw.getX() + 2, screw.getBottom() - 2, screw.getRight() - 2, screw.getY() + 2, 1.2f);
-    }
 }
 
 class PanelLook final : public juce::LookAndFeel_V4 {
@@ -163,7 +160,8 @@ public:
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position,
                           float start, float end, juce::Slider& slider) override {
         if (hardware) {
-            drawHardwareKnob(g, juce::Rectangle<float>(x, y, width, height), position, start, end, slider.isEnabled());
+            const auto steps = slider.getInterval() == 1 && slider.getMaximum() == 15 ? 15 : 10;
+            drawHardwareKnob(g, juce::Rectangle<float>(x, y, width, height), position, start, end, steps, slider.isEnabled());
             return;
         }
         const auto bounds = juce::Rectangle<float>(x, y, width, height).reduced(5);
@@ -345,7 +343,6 @@ public:
             updateAppearanceButton();
             resizePanel(height);
         };
-        updateAppearanceButton();
         configureGain(input, inputLabel, "Input Gain (dB)");
         configureGain(output, outputLabel, "Output Level (dB)");
         configureAdvanced();
@@ -359,6 +356,20 @@ public:
             addAndMakeVisible(selector.active);
             selector.control.setComponentID(selectorIds[i]);
             selector.control.onChange = [this, i] { selectModel(i); };
+        }
+        for (unsigned i = 0; i < selectorDials.size(); ++i) {
+            auto& dial = selectorDials[i];
+            addChildComponent(dial);
+            dial.setComponentID(i == ampSelector ? "pod-amp-dial" : "pod-effects-dial");
+            dial.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            dial.setRange(0, 15, 1);
+            dial.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            dial.onValueChange = [this, i] {
+                if (view) {
+                    const auto detent = static_cast<unsigned>(selectorDials[i].getValue());
+                    processor.postPanel(ControlEventKind::PanelSelector, i, view->layout.rawSelector[i][detent]);
+                }
+            };
         }
         auto& amps = selectors[ampSelector].control;
         amps.addSectionHeading("Panel models");
@@ -398,6 +409,7 @@ public:
             if (view)
                 processor.postPanel(ControlEventKind::PanelDigitalBit, 1, !(view->state.digital & 2));
         };
+        updateAppearanceButton();
         setResizable(true, true);
         setSize(924, 418 + (look.isHardware() ? hardwareHeight : 0));
         resizePanel(getHeight());
@@ -439,11 +451,13 @@ public:
         auto bounds = getLocalBounds().reduced(28, 20);
         if (advancedPanel.isVisible())
             layoutAdvanced(bounds.removeFromBottom(advancedHeight));
-        layoutFooter(bounds.removeFromBottom(42));
-        if (look.isHardware())
-            layoutHardware(bounds);
-        else
+        if (look.isHardware()) {
+            layoutHardwareFooter(bounds.removeFromBottom(hardwareFooterHeight));
+            layoutHardware();
+        } else {
+            layoutFooter(bounds.removeFromBottom(42));
             layoutCompact(bounds);
+        }
     }
 
 private:
@@ -469,8 +483,20 @@ private:
     };
 
     void updateAppearanceButton() {
-        appearance.setButtonText(look.isHardware() ? "Compact" : "Hardware");
-        appearance.setTooltip(look.isHardware() ? "Switch to the compact panel" : "Switch to the hardware panel");
+        const auto hardware = look.isHardware();
+        appearance.setButtonText(hardware ? "Compact" : "Hardware");
+        appearance.setTooltip(hardware ? "Switch to the compact panel" : "Switch to the hardware panel");
+        for (auto& dial : selectorDials)
+            dial.setVisible(hardware);
+        output.setSliderStyle(hardware ? juce::Slider::RotaryHorizontalVerticalDrag : juce::Slider::LinearHorizontal);
+        output.setTextBoxStyle(hardware ? juce::Slider::TextBoxBelow : juce::Slider::TextBoxRight,
+                               false, hardware ? 60 : 72, hardware ? 25 : 26);
+        outputLabel.setJustificationType(hardware ? juce::Justification::centred : juce::Justification::centredLeft);
+        for (auto& selector : selectors) {
+            const auto alignment = hardware ? juce::Justification::centred : juce::Justification::centredLeft;
+            selector.label.setJustificationType(alignment);
+            selector.active.setJustificationType(alignment);
+        }
     }
 
     void resizePanel(int height) {
@@ -481,33 +507,33 @@ private:
         repaint();
     }
 
-    void paintHardware(juce::Graphics& g) const {
+    juce::Rectangle<float> hardwareFace() const {
         const auto extra = advancedPanel.isVisible() ? advancedHeight : 0;
-        const auto area = getLocalBounds().toFloat().reduced(10, 7).withTrimmedBottom(63.0f + extra);
-        drawHardwareEnclosure(g, area);
+        const auto area = getLocalBounds().toFloat().reduced(10, 8).withTrimmedBottom(96.0f + extra);
+        constexpr float aspect = 1.65f;
+        return area.withSizeKeepingCentre(std::min(area.getWidth(), area.getHeight() * aspect),
+                                          std::min(area.getHeight(), area.getWidth() / aspect));
+    }
 
-        const auto drawInset = [&g](juce::Rectangle<int> bounds) {
-            const auto inset = bounds.toFloat();
-            g.setColour(juce::Colour(0x632a141c));
-            g.fillRoundedRectangle(inset, 12);
-            g.setColour(juce::Colour(0x8be99a76));
-            g.drawRoundedRectangle(inset, 12, 0.9f);
-        };
-        drawInset(pots.front().label.getBounds().getUnion(pots.back().active.getBounds()).expanded(6, 3));
-        drawInset(selectors[ampSelector].label.getBounds().getUnion(selectors[effectsSelector].active.getBounds()).expanded(5, 2));
-        drawInset(buttonControls.front().getBounds().getUnion(buttonControls.back().getBounds()).expanded(6, 5));
+    void paintHardware(juce::Graphics& g) const {
+        drawHardwareEnclosure(g, hardwareFace());
 
-        auto badge = hardwareTitle;
+        const auto panel = display.getBounds().getUnion(indicators.getBounds()).getUnion(buttonControls.back().getBounds());
+        const auto inset = panel.toFloat().expanded(12, 6);
+        g.setColour(juce::Colour(0xff631e2d));
+        g.fillRoundedRectangle(inset.expanded(3), 15);
+        g.setGradientFill({juce::Colour(0xff3d2c30), inset.getTopLeft(), juce::Colour(0xff1a1016), inset.getBottomRight(), false});
+        g.fillRoundedRectangle(inset, 13);
+        g.setColour(juce::Colour(0xffad6063));
+        g.drawRoundedRectangle(inset, 13, 1);
+
         g.setColour(juce::Colour(cream));
         g.setFont(juce::FontOptions(29.0f, juce::Font::bold));
-        g.drawFittedText(processor.getName(), badge.removeFromTop(35), juce::Justification::centredLeft, 1);
-        g.setColour(juce::Colour(0xfff0c1a8));
-        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-        g.drawText("AMP & EFFECTS PROCESSOR", badge, juce::Justification::centredLeft);
+        g.drawFittedText(processor.getName(), hardwareTitle, juce::Justification::centred, 1);
 
         g.setColour(juce::Colour(0xff503039));
-        if (extra)
-            g.drawHorizontalLine(getHeight() - extra - 20, 28.0f, static_cast<float>(getWidth() - 28));
+        if (advancedPanel.isVisible())
+            g.drawHorizontalLine(advancedPanel.getY(), 28.0f, static_cast<float>(getWidth() - 28));
     }
 
     void layoutFooter(juce::Rectangle<int> bottom) {
@@ -517,6 +543,19 @@ private:
         layoutGain(bottom.removeFromLeft(gainWidth), output, outputLabel);
         air.setBounds(bottom.removeFromLeft(115).reduced(4, 7));
         stereo.setBounds(bottom.removeFromLeft(108).reduced(4, 7));
+    }
+
+    void layoutHardwareFooter(juce::Rectangle<int> bounds) {
+        auto controls = bounds.removeFromTop(37);
+        appearance.setBounds(controls.removeFromLeft(98).reduced(4, 4));
+        visual.setBounds(controls.removeFromLeft(86).reduced(4, 4));
+        power.setBounds(controls.removeFromLeft(98).reduced(4, 4));
+        air.setBounds(controls.removeFromLeft(111).reduced(4, 4));
+        stereo.setBounds(controls.removeFromLeft(96).reduced(4, 4));
+        advanced.setBounds(controls.removeFromRight(111).reduced(4, 4));
+        locate.setBounds(controls.removeFromRight(190).reduced(4, 4));
+        layoutGain(bounds.removeFromLeft(285), input, inputLabel);
+        firmwareError.setBounds(bounds.reduced(4, 7));
     }
 
     void layoutCompact(juce::Rectangle<int> bounds) {
@@ -538,28 +577,45 @@ private:
         layoutPots(bounds);
     }
 
-    void layoutHardware(juce::Rectangle<int> bounds) {
-        bounds.reduce(30, 0);
-        bounds.removeFromTop(22);
-        bounds.removeFromBottom(44);
-        auto header = bounds.removeFromTop(94);
-        auto brand = header.removeFromLeft(header.getWidth() / 3).withTrimmedLeft(26);
-        hardwareTitle = brand.removeFromTop(58);
-        visual.setBounds(brand.removeFromLeft(92).reduced(0, 5));
-        appearance.setBounds(brand.removeFromLeft(115).reduced(4, 5));
-        auto status = header.removeFromRight(181).withTrimmedRight(23);
-        locate.setBounds(status.removeFromTop(34));
-        firmwareError.setBounds(status.removeFromTop(24));
-        power.setBounds(status.removeFromTop(34).withSizeKeepingCentre(96, 29));
-        auto screen = header.withSizeKeepingCentre(178, header.getHeight());
-        display.setBounds(screen.removeFromTop(55));
-        indicators.setBounds(screen.withSizeKeepingCentre(133, 44).translated(0, -3));
-        bounds.removeFromTop(11);
-        auto switching = bounds.removeFromBottom(79).reduced(19, 0);
-        auto selectorsArea = switching.removeFromLeft(switching.getWidth() * 58 / 100);
-        layoutSelectors(selectorsArea.withTrimmedRight(10));
-        layoutButtons(switching.withTrimmedLeft(9));
-        layoutPots(bounds.withTrimmedBottom(15));
+    void layoutHardware() {
+        const auto face = hardwareFace();
+        const auto region = [face](float x, float y, float width, float height) {
+            return juce::Rectangle<float>(face.getX() + x * face.getWidth(), face.getY() + y * face.getHeight(),
+                                          width * face.getWidth(), height * face.getHeight()).toNearestInt();
+        };
+        constexpr std::array arc{
+            juce::Point{0.148f, 0.350f}, juce::Point{0.274f, 0.206f}, juce::Point{0.417f, 0.148f},
+            juce::Point{0.583f, 0.148f}, juce::Point{0.726f, 0.206f}, juce::Point{0.852f, 0.350f},
+            juce::Point{0.895f, 0.582f}
+        };
+        for (unsigned i = 0; i < pots.size(); ++i) {
+            auto cell = region(arc[i].x - 0.064f, arc[i].y - 0.055f, 0.128f, 0.228f);
+            pots[i].active.setBounds(cell.removeFromBottom(16));
+            pots[i].label.setBounds(cell.removeFromBottom(19));
+            pots[i].slider.setBounds(cell);
+        }
+        auto outputArea = region(0.038f, 0.527f, 0.134f, 0.198f);
+        outputLabel.setBounds(outputArea.removeFromBottom(19));
+        output.setBounds(outputArea);
+
+        hardwareTitle = region(0.300f, 0.316f, 0.400f, 0.080f);
+        auto controls = region(0.240f, 0.424f, 0.520f, 0.192f);
+        auto screen = controls.removeFromLeft(controls.getWidth() * 39 / 100).reduced(0, 2);
+        indicators.setBounds(screen.removeFromBottom(40));
+        display.setBounds(screen);
+        layoutButtons(controls);
+
+        layoutHardwareSelector(ampSelector, region(0.152f, 0.665f, 0.204f, 0.238f));
+        layoutHardwareSelector(effectsSelector, region(0.644f, 0.665f, 0.204f, 0.238f));
+        layoutSelector(selectors[cabinetSelector], region(0.402f, 0.638f, 0.196f, 0.140f));
+    }
+
+    void layoutHardwareSelector(unsigned i, juce::Rectangle<int> bounds) {
+        auto& selector = selectors[i];
+        selector.label.setBounds(bounds.removeFromTop(18));
+        selector.active.setBounds(bounds.removeFromBottom(16));
+        selector.control.setBounds(bounds.removeFromBottom(26));
+        selectorDials[i].setBounds(bounds);
     }
 
     void layoutSelectors(juce::Rectangle<int> bounds) {
@@ -915,6 +971,34 @@ private:
         locate.setTooltip(info.error.isEmpty() ? (hasFirmware ? info.activeFile.getFullPathName() : "Choose Moto POD 2.54 firmware") : info.error);
     }
 
+    void refreshSelectorDials(bool tap, bool visualMode) {
+        if (!look.isHardware())
+            return;
+        for (unsigned i = 0; i < selectorDials.size(); ++i) {
+            auto& dial = selectorDials[i];
+            dial.setEnabled(bool(view));
+            dial.setTitle(selectors[i].control.getTitle());
+            if (!view || dial.isMouseButtonDown())
+                continue;
+            const auto& state = view->state;
+            const auto& layout = view->layout;
+            auto detent = static_cast<int>(state.detents[i]);
+            if (visualMode) {
+                if (i == ampSelector) {
+                    const auto upper = std::ranges::find(layout.upperAmps, state.amp) - layout.upperAmps.begin();
+                    detent = state.amp < 16 ? state.amp : upper < 16 ? static_cast<int>(upper) : detent;
+                } else if (tap) {
+                    detent = (state.cabinet + 1) % 16;
+                } else {
+                    const auto effect = std::ranges::find(layout.effects, state.effect) - layout.effects.begin();
+                    if (effect < 16)
+                        detent = static_cast<int>(effect);
+                }
+            }
+            dial.setValue(detent, juce::dontSendNotification);
+        }
+    }
+
     void timerCallback() override {
         const auto oldView = bool(view);
         view = processor.panelView();
@@ -955,6 +1039,7 @@ private:
             pot.active.setText(isVisual ? (period ? value : juce::String{}) : "Active " + value, juce::dontSendNotification);
         }
         refreshSelectors(tap, isVisual);
+        refreshSelectorDials(tap, isVisual);
         refreshAdvanced();
 
         bool tapLit = lights & (1u << 7);
@@ -998,6 +1083,7 @@ private:
     };
     std::array<Pot, 7> pots;
     std::array<Selector, 3> selectors;
+    std::array<juce::Slider, 2> selectorDials;
     std::array<juce::TextButton, 8> buttonControls;
     juce::Slider input, output;
     juce::SliderParameterAttachment inputAttachment, outputAttachment;
