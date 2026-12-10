@@ -248,9 +248,17 @@ private:
              bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept;
 
     std::mutex clientGate, gate;
-    // How long the worker spins for the next block before sleeping. 1 ms recovers most of the speed lost to
-    // the idle core's low clock without holding a core busy; KBEAN_SPIN_US=0 disables it.
-    const std::uint64_t spinNs = (std::getenv("KBEAN_SPIN_US") ? std::strtoull(std::getenv("KBEAN_SPIN_US"), nullptr, 10) : 1000) * 1000;
+    // Keep the worker warm by default on Apple Silicon. KBEAN_SPIN_US overrides
+    // the duration on every platform, including zero to sleep immediately.
+#if defined(__APPLE__)
+    static constexpr std::uint64_t defaultSpinUs = 1000;
+#else
+    static constexpr std::uint64_t defaultSpinUs = 0;
+#endif
+    const std::uint64_t spinNs = [] {
+        const auto* value = std::getenv("KBEAN_SPIN_US");
+        return (value ? std::strtoull(value, nullptr, 10) : defaultSpinUs) * 1000;
+    }();
     std::condition_variable changed;
     Request* pending = nullptr;
     std::atomic<bool> realtimeBlocks{false}; // spin only while the host renders in real time
