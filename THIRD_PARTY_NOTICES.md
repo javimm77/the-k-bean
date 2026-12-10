@@ -2,7 +2,7 @@
 
 The K-Bean's own source code, including its code at tag `v1.0.0`, is copyright Javier Marcelo Mora and contributors. It is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). [License](LICENSE).
 
-JUCE is used under AGPLv3. DSP56300 retains its GNU GPL v3 terms. The combined build uses the permission in section 13 of both licenses. The release page provides the corresponding source, including the pinned dependencies and the build rules for the local emulator changes. [Release 1.0 downloads and source](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0).
+JUCE is used under AGPLv3. DSP56300 retains its GNU GPL v3 terms. The combined build uses the permission in section 13 of both licenses. The release page provides the corresponding source, including the pinned dependencies and the build rules for the local emulator changes. [Release 1.5 downloads and source](https://github.com/javimm77/the-k-bean/releases/tag/v1.5.0).
 
 | Dependency | Pinned revision and upstream terms |
 | --- | --- |

@@ -40,5 +40,6 @@ endif()
 # Deterministic offline render for regression and speed checks (not built by default).
 add_executable(kbean_render EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tools/bench/render.cpp)
 target_compile_features(kbean_render PRIVATE cxx_std_20)
+target_compile_definitions(kbean_render PRIVATE JUCE_USE_CURL=0)
 target_include_directories(kbean_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(kbean_render PRIVATE pod_plugin_engine juce::juce_core)

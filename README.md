@@ -2,30 +2,37 @@
 
 The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor as a VST3 plug-in for Windows and Linux x86-64. An experimental port builds both VST3 and Audio Unit on macOS for Apple Silicon. The plug-in targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
-![The K-Bean editor in Visual mode with factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-editor.png)
+**Compact**
+
+![Compact view with factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-compact.png)
+
+**Hardware**
+
+![Hardware view with the same factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-hardware.png)
 
 ## How it works
 
 - The DSP56300 emulator models the original DSP56364 chip and runs its original firmware. AsmJit supports recompilation of selected DSP instruction sequences to host code. The digital signal path operates on 24-bit samples at the device's native 31,250 Hz rate, with resampling at the DAW boundary. [DSP56300 emulator](https://github.com/dsp56300/dsp56300) · [AsmJit](https://github.com/dsp56300/asmjit).
 - Native C++ reimplements the behavior of the original LPC2210 ARM controller. It handles the panel, MIDI, preset storage and the timing of messages to the DSP. Unicorn served as the development reference for comparing the C++ controller against the original ARM firmware. [Unicorn](https://www.unicorn-engine.org/).
-- JUCE provides the plug-in wrapper and compact editor. Its source tree includes the Steinberg VST3 SDK and the zlib implementation used to read the firmware container. [JUCE](https://github.com/juce-framework/JUCE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
+- JUCE provides the plug-in wrapper and both editor layouts. Its source tree includes the Steinberg VST3 SDK and the zlib implementation used to read the firmware container. [JUCE](https://github.com/juce-framework/JUCE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## What this version covers
 
 The original firmware supplies the amp models, cabinets, effects and factory presets. You can use all 36 preset slots, select Manual mode, set Tap tempo, tune your guitar, switch A.I.R. between Direct and Amp, and edit parameters over DAW MIDI. The plug-in adds input and output trim and saves the active tone and control settings with the DAW project.
 
-The physical FBV pedalboard and its connector protocol are outside the plug-in's scope. Use DAW MIDI for external control. The original analog input and output circuitry is also outside the emulation boundary. Your audio interface provides the guitar input. The first version uses the compact editor shown above. A selectable view based on the hardware panel is planned separately.
+The physical FBV pedalboard and its connector protocol are outside the plug-in's scope. Use DAW MIDI for external control. The original analog input and output circuitry is also outside the emulation boundary. Your audio interface provides the guitar input. Switch between the Compact and Hardware editors from either view.
 
 ## Download
 
 Download and extract the ZIP for your platform, then follow the [installation and firmware steps](#install-and-load-the-firmware).
 
-- [The K-Bean 1.0 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.0.0/The-K-Bean-1.0.0-windows-x86_64.zip)
-- [The K-Bean 1.0 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.0.0/The-K-Bean-1.0.0-linux-x86_64.zip)
+- [The K-Bean 1.5 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-windows-x86_64.zip)
+- [The K-Bean 1.5 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-linux-x86_64.zip)
+- [The K-Bean 1.5 for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-macos-arm64.zip)
 
-The [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0) lists the platform requirements, checksums and source. Both builds require your local firmware 2.54 MPF.
+All builds require your local firmware 2.54 MPF. Find the platform requirements, checksums and corresponding source on the [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.5.0).
 
-**macOS on Apple Silicon.** The experimental download includes VST3 and Audio Unit for macOS 15 or newer. If you can test it in a DAW, please report the DAW version and macOS version. [Download the macOS preview](https://github.com/javimm77/the-k-bean/releases/tag/v1.0.0-macos-preview.1) · [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
+**macOS on Apple Silicon.** The experimental download includes VST3 and Audio Unit for macOS 15 or newer. If you can test it in a DAW, please report the DAW version and macOS version. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
 
 ## Build from source
 
@@ -53,7 +60,7 @@ cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
 
 ## Play and edit
 
-- In current source builds, select **Hardware** below the plug-in name to open the curved panel. **Output Level** is the lower-left knob. Model names appear around the two selector dials, which wrap in both directions as you drag, scroll or use the arrow keys with the dial focused. Hold **Tap** or **F** to show the second amp bank and turn Effects to select a cabinet. Use **Compact** for the separate model menus. The plug-in remembers the layout on this computer and keeps the current sound and edits during the switch. **Real / Visual** controls how the knob positions are displayed in either layout.
+- Select **Hardware** below the plug-in name to open the curved panel. **Output Level** is the lower-left knob. Model names appear around the two selector dials, which wrap in both directions as you drag, scroll or use the arrow keys with the dial focused. Hold **Tap** or **F** to show the second amp bank and turn Effects to select a cabinet. Use **Compact** for the separate model menus. The plug-in remembers the layout on this computer and keeps the current sound and edits during the switch. **Real / Visual** controls how the knob positions are displayed in either layout.
 - Feed a dry mono guitar signal to the plug-in. On a stereo track it uses the left input. Set **Input Gain** for the DI level. The **Clip** indicator reports an input-stage peak. **Output Level** applies to both plug-in outputs and goes up to +12 dB. **Channel Volume** belongs to the preset.
 - Use the arrows to select a channel from **1A** to **9D**. **Visual** displays the active controls after a recall. **Real** displays the physical control positions and their **Active** values. The separate **Cabinet** menu displays the active cabinet in either view. The **A.I.R.** switch starts in **Direct** on a new instance.
 - With the editor focused, the top row uses **Q W E R** for Next, Manual, MIDI and Save. The bottom row uses **A S D F** for Previous, Tuner, Noise Gate and Tap. Hold **F** or the on-screen Tap button to see secondary knob functions and choose cabinets from the Effects selector.
