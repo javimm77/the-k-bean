@@ -10,6 +10,7 @@ JUCE is used under AGPLv3. DSP56300 retains its GNU GPL v3 terms. The combined b
 | AsmJit | [DSP56300 submodule revision `3577608cab0bc509f856ebf6e41b2f9d9f71acc4`, Zlib license](https://github.com/asmjit/asmjit/blob/3577608cab0bc509f856ebf6e41b2f9d9f71acc4/LICENSE.md). |
 | JUCE | [Version `8.0.17-security`, revision `dabd5ad13cd869cba41046947fffc8e5ce5cd662`, AGPLv3 or commercial terms](https://github.com/juce-framework/JUCE/blob/dabd5ad13cd869cba41046947fffc8e5ce5cd662/LICENSE.md). JUCE's license file lists notices for its bundled libraries. |
 | Steinberg VST3 SDK | [MIT license in the pinned JUCE tree](https://github.com/juce-framework/JUCE/blob/dabd5ad13cd869cba41046947fffc8e5ce5cd662/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt). VST is a trademark of Steinberg Media Technologies GmbH. |
+| Steinberg ASIO headers | The Windows standalone build uses the headers bundled with JUCE under the [GNU GPL v3 option](https://github.com/juce-framework/JUCE/blob/dabd5ad13cd869cba41046947fffc8e5ce5cd662/modules/juce_audio_devices/native/asio/LICENSE.txt). ASIO is a trademark of Steinberg Media Technologies GmbH. |
 | zlib | [Zlib license in the pinned JUCE tree](https://github.com/juce-framework/JUCE/blob/dabd5ad13cd869cba41046947fffc8e5ce5cd662/modules/juce_core/zip/zlib/LICENSE). |
 
 Firmware, product manuals, and manufacturer artwork are outside this source distribution. Line 6 and POD are used to identify compatible firmware and controls.

@@ -1,6 +1,6 @@
 # The K-Bean
 
-The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor as a VST3 plug-in for Windows and Linux x86-64. An experimental port builds both VST3 and Audio Unit on macOS for Apple Silicon. The plug-in targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
+The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor. It is available as a VST3 plug-in and a standalone app for Windows and Linux x86-64, with experimental standalone, VST3 and Audio Unit builds for Apple Silicon. It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
 **Compact**
 
@@ -12,9 +12,9 @@ The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processo
 
 ## How it works
 
-- The DSP56300 emulator models the original DSP56364 chip and runs its original firmware. AsmJit supports recompilation of selected DSP instruction sequences to host code. The digital signal path operates on 24-bit samples at the device's native 31,250 Hz rate, with resampling at the DAW boundary. [DSP56300 emulator](https://github.com/dsp56300/dsp56300) · [AsmJit](https://github.com/dsp56300/asmjit).
+- The DSP56300 emulator models the original DSP56364 chip and runs its original firmware. AsmJit supports recompilation of selected DSP instruction sequences to host code. The digital signal path operates on 24-bit samples at the device's native 31,250 Hz rate, with resampling to the DAW or audio interface rate. [DSP56300 emulator](https://github.com/dsp56300/dsp56300) · [AsmJit](https://github.com/dsp56300/asmjit).
 - Native C++ reimplements the behavior of the original LPC2210 ARM controller. It handles the panel, MIDI, preset storage and the timing of messages to the DSP. Unicorn served as the development reference for comparing the C++ controller against the original ARM firmware. [Unicorn](https://www.unicorn-engine.org/).
-- JUCE provides the plug-in wrapper and both editor layouts. Its source tree includes the Steinberg VST3 SDK and the zlib implementation used to read the firmware container. [JUCE](https://github.com/juce-framework/JUCE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
+- JUCE provides the plug-in wrappers, standalone audio and MIDI setup, and both editor layouts. Its source tree includes the Steinberg VST3 SDK and the zlib implementation used to read the firmware container. [JUCE](https://github.com/juce-framework/JUCE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## What this version covers
 
@@ -24,15 +24,21 @@ The physical FBV pedalboard and its connector protocol are outside the plug-in's
 
 ## Download
 
-Download and extract the ZIP for your platform, then follow the [installation and firmware steps](#install-and-load-the-firmware).
+For use in a DAW, extract the plug-in ZIP and follow the [installation and firmware steps](#install-and-load-the-firmware).
 
 - [The K-Bean 1.5 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-windows-x86_64.zip)
 - [The K-Bean 1.5 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-linux-x86_64.zip)
 - [The K-Bean 1.5 for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-macos-arm64.zip)
 
+To play without a DAW, extract a **standalone** ZIP and follow the [audio and MIDI setup steps](#run-the-standalone-app).
+
+- [The K-Bean 1.5 Standalone for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-standalone-windows-x86_64.zip)
+- [The K-Bean 1.5 Standalone for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-standalone-linux-x86_64.zip)
+- [The K-Bean 1.5 Standalone for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-standalone-macos-arm64.zip)
+
 All builds require your local firmware 2.54 MPF. Find the platform requirements, checksums and corresponding source on the [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.5.0).
 
-**macOS on Apple Silicon.** The experimental download includes VST3 and Audio Unit for macOS 15 or newer. If you can test it in a DAW, please report the DAW version and macOS version. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
+**macOS on Apple Silicon.** The experimental downloads require macOS 15 or newer. Playback with firmware on a Mac is still pending. If you can test it, please report your macOS version and audio interface, and the DAW version if applicable. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
 
 ## Build from source
 
@@ -51,6 +57,15 @@ cmake --build --preset linux --target TheKBean_VST3 --parallel 4
 cmake --preset vs2026 -DBUILD_TESTING=OFF
 cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
 ```
+
+Use the `TheKBean_Standalone` target to build the desktop application. On Linux, that build also needs `libasound2-dev`. See [Building The K-Bean](BUILDING.md) for all formats.
+
+## Run the standalone app
+
+1. Launch `The K-Bean.exe` on Windows or `The K-Bean.app` on macOS. On Linux, double-click `The K-Bean` or run `./The\ K-Bean` from the extracted directory. On macOS, allow access to the audio input when prompted. The experimental app uses an ad-hoc signature, so Gatekeeper can block the download. [macOS installation guide](BUILD_MACOS.md#run-the-standalone-app).
+2. Click **Locate firmware…** and select your local Moto POD 2.54 MPF. The editor displays **Firmware OK · 2.54** after validation. The app can reuse the firmware location saved by the plug-in on the same computer.
+3. Open **Options → Audio/MIDI Settings**. Select your audio interface and enable the mono channel your guitar is plugged into and both output channels. Windows offers WASAPI and ASIO. Linux uses ALSA and macOS uses CoreAudio. Choose the sample rate and buffer size there, starting at 128 samples if your device supports it. Select MIDI input or output devices in the same dialog.
+4. When you are ready to monitor your guitar, uncheck **Mute audio input**. The app starts with the input muted on first launch to prevent feedback. Close the app normally to save device settings and the current tone. **Options** also lets you save or load a state file.
 
 ## Install and load the firmware
 

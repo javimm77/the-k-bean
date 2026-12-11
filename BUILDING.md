@@ -1,6 +1,6 @@
 # Building The K-Bean
 
-The source builds a Release VST3 bundle on Linux and Windows x86-64. The experimental Apple Silicon port builds VST3 and Audio Unit plug-ins. The first CMake configure downloads pinned JUCE and DSP56300 source revisions and the AsmJit submodule. JUCE supplies the VST3 SDK and the zlib implementation used by the firmware loader. The firmware is needed when running the plug-in.
+The source builds a Release VST3 bundle and standalone app on Linux and Windows x86-64. The experimental Apple Silicon port builds VST3, Audio Unit and standalone formats. The first CMake configure downloads pinned JUCE and DSP56300 source revisions and the AsmJit submodule. JUCE supplies the VST3 SDK and the zlib implementation used by the firmware loader. All formats need the firmware at runtime.
 
 ## Linux
 
@@ -9,12 +9,12 @@ Install a C++20 compiler, CMake 3.22 or newer, Ninja, Git and the JUCE desktop d
 ```sh
 sudo apt install build-essential cmake ninja-build git pkg-config libfreetype-dev \
   libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
-  libxinerama-dev libxrandr-dev libxrender-dev libgl-dev
+  libxinerama-dev libxrandr-dev libxrender-dev libgl-dev libasound2-dev
 cmake --preset linux -DBUILD_TESTING=OFF
-cmake --build --preset linux --target TheKBean_VST3 --parallel 4
+cmake --build --preset linux --target TheKBean_VST3 TheKBean_Standalone --parallel 4
 ```
 
-The bundle is at `build/vst3-linux/plugin/TheKBean_artefacts/Release/VST3/The K-Bean.vst3`.
+The bundle is at `build/vst3-linux/plugin/TheKBean_artefacts/Release/VST3/The K-Bean.vst3`. The standalone executable is in `Standalone/The K-Bean` under the same `Release` directory. Add `-DTHEKBEAN_BUILD_STANDALONE=OFF` to configure a plug-in-only build without the ALSA development package, then build `TheKBean_VST3`.
 
 ## macOS (Apple Silicon)
 
@@ -26,10 +26,10 @@ Install Git for Windows and Visual Studio with **Desktop development with C++**,
 
 ```powershell
 cmake --preset vs2026 -DBUILD_TESTING=OFF
-cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
+cmake --build --preset vs2026-release --target TheKBean_VST3 TheKBean_Standalone --parallel 4
 ```
 
-The same configure command generates `build/vst3-vs2026/TheKBean.slnx` for opening in Visual Studio. Build **TheKBean_VST3** with the **Release** and **x64** configuration. A build from PowerShell already uses MSBuild to compile the plug-in. The bundle is at `build/vst3-vs2026/plugin/TheKBean_artefacts/Release/VST3/The K-Bean.vst3`.
+The same configure command generates `build/vst3-vs2026/TheKBean.slnx` for opening in Visual Studio. Select **Release** and **x64**, then build **TheKBean_VST3** or **TheKBean_Standalone**. PowerShell builds already use MSBuild. The bundle is at `build/vst3-vs2026/plugin/TheKBean_artefacts/Release/VST3/The K-Bean.vst3`. The executable is in `Standalone/The K-Bean.exe` under the same `Release` directory. The pinned JUCE tree supplies the ASIO headers.
 
 For Visual Studio 2022, use the `vs2022` and `vs2022-release` presets with CMake 3.22 or newer. The solution and bundle are under `build/vst3-vs2022` and the solution extension is `.sln`.
 
@@ -61,7 +61,7 @@ With the ZIP method, extract DSP56300 before adding AsmJit. The DSP56300 source 
 cmake --preset linux -DBUILD_TESTING=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
   "-DFETCHCONTENT_SOURCE_DIR_JUCE=$PWD/build/deps/juce" \
   "-DDSP56300_SOURCE_DIR=$PWD/build/deps/dsp56300"
-cmake --build --preset linux --target TheKBean_VST3 --parallel 4
+cmake --build --preset linux --target TheKBean_VST3 TheKBean_Standalone --parallel 4
 ```
 
 **Windows with Visual Studio 2026**
@@ -70,7 +70,7 @@ cmake --build --preset linux --target TheKBean_VST3 --parallel 4
 cmake --preset vs2026 -DBUILD_TESTING=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON `
   "-DFETCHCONTENT_SOURCE_DIR_JUCE=$PWD/build/deps/juce" `
   "-DDSP56300_SOURCE_DIR=$PWD/build/deps/dsp56300"
-cmake --build --preset vs2026-release --target TheKBean_VST3 --parallel 4
+cmake --build --preset vs2026-release --target TheKBean_VST3 TheKBean_Standalone --parallel 4
 ```
 
 For Visual Studio 2022 substitute the `vs2022` and `vs2022-release` presets. If you placed the dependencies elsewhere, point the two source-directory options to those absolute paths.

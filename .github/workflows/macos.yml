@@ -19,8 +19,8 @@ jobs:
       - name: Configure (macOS Preset)
         run: cmake --preset macos -DBUILD_TESTING=OFF
 
-      - name: Build VST3 & AU
-        run: cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU --parallel 3
+      - name: Build VST3, AU and standalone
+        run: cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU TheKBean_Standalone --parallel 3
 
       - name: Verify the arm64 bundles
         id: bundles
@@ -28,14 +28,16 @@ jobs:
           root="$PWD/build/vst3-macos/plugin/TheKBean_artefacts/Release"
           vst3="$root/VST3/The K-Bean.vst3"
           au="$root/AU/The K-Bean.component"
-          for bundle in "$vst3" "$au"; do
+          app="$root/Standalone/The K-Bean.app"
+          for bundle in "$vst3" "$au" "$app"; do
             executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$bundle/Contents/Info.plist")
             test "$(lipo -archs "$bundle/Contents/MacOS/$executable")" = arm64
             codesign --force --sign - "$bundle"
             codesign --verify --deep --strict --verbose=2 "$bundle"
           done
           test -s "$vst3/Contents/Resources/moduleinfo.json"
-          printf 'vst3=%s\nau=%s\n' "$vst3" "$au" >> "$GITHUB_OUTPUT"
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print NSMicrophoneUsageDescription' "$app/Contents/Info.plist")"
+          printf 'vst3=%s\nau=%s\napp=%s\n' "$vst3" "$au" "$app" >> "$GITHUB_OUTPUT"
 
       - name: Validate the Audio Unit without firmware
         shell: bash
@@ -68,12 +70,16 @@ jobs:
         env:
           VST3_BUNDLE: ${{ steps.bundles.outputs.vst3 }}
           AU_BUNDLE: ${{ steps.bundles.outputs.au }}
+          STANDALONE_APP: ${{ steps.bundles.outputs.app }}
         run: |
-          mkdir -p macos-package
+          mkdir -p macos-package macos-standalone-package
           ditto "$VST3_BUNDLE" "macos-package/The K-Bean.vst3"
           ditto "$AU_BUNDLE" "macos-package/The K-Bean.component"
           cp LICENSE THIRD_PARTY_NOTICES.md BUILD_MACOS.md macos-package/
           ditto -c -k macos-package The-K-Bean-macos-arm64.zip
+          ditto "$STANDALONE_APP" "macos-standalone-package/The K-Bean.app"
+          cp LICENSE THIRD_PARTY_NOTICES.md BUILD_MACOS.md macos-standalone-package/
+          ditto -c -k macos-standalone-package The-K-Bean-standalone-macos-arm64.zip
 
       - name: Upload the macOS package
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
@@ -81,4 +87,12 @@ jobs:
         with:
           name: the-k-bean-macos-arm64
           path: The-K-Bean-macos-arm64.zip
+          if-no-files-found: error
+
+      - name: Upload the macOS standalone package
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: the-k-bean-standalone-macos-arm64
+          path: The-K-Bean-standalone-macos-arm64.zip
           if-no-files-found: error
