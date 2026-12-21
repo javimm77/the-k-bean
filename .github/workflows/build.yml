@@ -1,28 +1,105 @@
-name: macOS Build
+name: Build The K-Bean
+run-name: Release builds for ${{ inputs.platform || 'macos' }} on ${{ github.ref_name }}
 
 on:
-  workflow_dispatch:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - linux
+          - windows
+          - macos
 
 permissions:
   contents: read
 
 jobs:
-  build-macos:
-    runs-on: macos-15
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'pull_request' && '["macos"]' || inputs.platform == 'all' && '["linux","windows","macos"]' || format('["{0}"]', inputs.platform)) }}
+    runs-on: ${{ matrix.platform == 'macos' && 'macos-15' || matrix.platform == 'windows' && 'windows-2025-vs2026' || 'ubuntu-24.04' }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build git pkg-config \
+            libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
+            libxinerama-dev libxrandr-dev libxrender-dev libgl-dev libasound2-dev
+
+      - name: Build Linux x86-64 VST3 and standalone
+        if: matrix.platform == 'linux'
+        run: |
+          cmake --preset linux -DBUILD_TESTING=OFF
+          cmake --build --preset linux --target TheKBean_VST3 TheKBean_Standalone --parallel 2
+
+      - name: Build Windows x64 VST3 and standalone
+        if: matrix.platform == 'windows'
+        run: |
+          cmake --preset vs2026 -DBUILD_TESTING=OFF
+          cmake --build --preset vs2026-release --target TheKBean_VST3 TheKBean_Standalone --parallel 2
+
+      - name: Verify and package desktop binaries
+        if: matrix.platform != 'macos'
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            preset=vs2026
+            binary="x86_64-win/The K-Bean.vst3"
+            platform=windows
+            app="The K-Bean.exe"
+          else
+            preset=linux
+            binary="x86_64-linux/The K-Bean.so"
+            platform=linux
+            app="The K-Bean"
+          fi
+          root="build/vst3-$preset/plugin/TheKBean_artefacts/Release"
+          bundle="$root/VST3/The K-Bean.vst3"
+          test -s "$bundle/Contents/$binary"
+          test -s "$bundle/Contents/Resources/moduleinfo.json"
+          test -s "$root/Standalone/$app"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            test -x "$root/Standalone/$app"
+          fi
+          mkdir -p package
+          cp -R "$bundle" "$root/Standalone/$app" LICENSE THIRD_PARTY_NOTICES.md BUILDING.md package/
+          cmake -E chdir package cmake -E tar cf "../The-K-Bean-${platform}-x86_64.zip" --format=zip -- .
+
+      - name: Upload desktop package
+        if: matrix.platform != 'macos'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: the-k-bean-${{ matrix.platform }}-x86_64
+          path: The-K-Bean-${{ matrix.platform }}-x86_64.zip
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Configure (macOS Preset)
+        if: matrix.platform == 'macos'
         run: cmake --preset macos -DBUILD_TESTING=OFF
 
       - name: Build VST3, AU and standalone
+        if: matrix.platform == 'macos'
         run: cmake --build --preset macos --target TheKBean_VST3 TheKBean_AU TheKBean_Standalone --parallel 3
 
       - name: Verify the arm64 bundles
+        if: matrix.platform == 'macos'
         id: bundles
         run: |
           root="$PWD/build/vst3-macos/plugin/TheKBean_artefacts/Release"
@@ -40,6 +117,7 @@ jobs:
           printf 'vst3=%s\nau=%s\napp=%s\n' "$vst3" "$au" "$app" >> "$GITHUB_OUTPUT"
 
       - name: Validate the Audio Unit without firmware
+        if: matrix.platform == 'macos'
         shell: bash
         env:
           AU_BUNDLE: ${{ steps.bundles.outputs.au }}
@@ -66,7 +144,7 @@ jobs:
 
       - name: Package the bundles
         id: package
-        if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
+        if: matrix.platform == 'macos' && success()
         env:
           VST3_BUNDLE: ${{ steps.bundles.outputs.vst3 }}
           AU_BUNDLE: ${{ steps.bundles.outputs.au }}
@@ -82,17 +160,19 @@ jobs:
           ditto -c -k macos-standalone-package The-K-Bean-standalone-macos-arm64.zip
 
       - name: Upload the macOS package
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        if: matrix.platform == 'macos' && success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: the-k-bean-macos-arm64
+          retention-days: 3
           path: The-K-Bean-macos-arm64.zip
           if-no-files-found: error
 
       - name: Upload the macOS standalone package
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        if: matrix.platform == 'macos' && success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: the-k-bean-standalone-macos-arm64
+          retention-days: 3
           path: The-K-Bean-standalone-macos-arm64.zip
           if-no-files-found: error

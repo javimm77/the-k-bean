@@ -4,6 +4,16 @@ The source builds a Release VST3 bundle and standalone app on Linux and Windows 
 
 Both DSP engines are built into every format. Choose one in **Advanced** at runtime. The 2.0 source archive with dependencies already contains `build/deps/`. To build offline, skip the download steps and use the disconnected CMake commands under [Manual dependency setup](#manual-dependency-setup).
 
+## GitHub Actions
+
+With write access, open [Actions → Build The K-Bean](https://github.com/javimm77/the-k-bean/actions/workflows/build.yml), select **Run workflow** and choose a branch and target. The default **all** runs the three builds independently. Choose **linux**, **windows** or **macos** to build just one platform.
+
+```sh
+gh workflow run build.yml --repo javimm77/the-k-bean --ref main -f platform=all
+```
+
+Download the artifacts from the run summary within three days. Windows and Linux each include the VST3 and standalone app in one ZIP. macOS produces one ZIP with VST3 and AU and another with the standalone app. Extract the inner ZIP to preserve bundle layout and executable permissions. These builds do not require firmware or publish a release. Pull requests also run the macOS check.
+
 ## Linux
 
 Install a C++20 compiler, CMake 3.22 or newer, Ninja, Git and the JUCE desktop development packages. On Debian or Ubuntu use the following packages.

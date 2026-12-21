@@ -36,6 +36,6 @@ Extract the standalone ZIP and launch `The K-Bean.app`. Local builds place it at
 
 ## Run the macOS workflow
 
-In the GitHub repository, open **Actions**, select **macOS Build**, and click **Run workflow**. After a successful run both the plug-in and standalone ZIPs appear under **Artifacts** on the run page. From the command line, run `gh workflow run macos.yml --repo javimm77/the-k-bean --ref main`.
+In the GitHub repository, open **Actions**, select **Build The K-Bean**, click **Run workflow**, choose **macos** and start the run. After a successful run both the plug-in and standalone ZIPs appear under **Artifacts** on the run page. From the command line, run `gh workflow run build.yml --repo javimm77/the-k-bean --ref main -f platform=macos`.
 
 The workflow checks the arm64 architecture and signatures, verifies the app's microphone usage description and runs Apple's Audio Unit validator with the firmware absent. For a test with sound, supply your local firmware and try playback, MIDI changes and state recall.
