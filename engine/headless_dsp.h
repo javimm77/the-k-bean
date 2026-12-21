@@ -1,5 +1,6 @@
 #pragma once
 
+#include "controller_dsp.h"
 #include "dsp56kEmu/debuggerinterface.h"
 #include "mode1_board.h"
 #include "mode1_dma.h"
@@ -10,15 +11,15 @@
 
 namespace pod {
 
-class HeadlessDsp final : public Mode1Board {
+class HeadlessDsp final : public Mode1Board, public ControllerDsp {
 public:
     HeadlessDsp();
     ~HeadlessDsp() override;
 
-    std::uint8_t transferByte(std::uint8_t byte);
+    std::uint8_t transferByte(std::uint8_t byte) override;
     void resetBeforeAudio();
-    Word readX(Word address);
-    void verifyBoot(bool factoryStartup);
+    Word readX(Word address) override;
+    void verifyBoot(bool factoryStartup) override;
     void runTimeline(Mode1Timeline::ReadEvent readEvent, Mode1Timeline::Respond respond,
                      bool collectTrace, bool useJit, bool profileDma, Dma5Mode dma5Mode, bool coldStart);
     const Mode1Timeline& timeline() const { return *activeTimeline; }

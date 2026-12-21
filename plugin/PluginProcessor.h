@@ -11,7 +11,10 @@ namespace pod {
 
 class PluginProcessor final : public juce::AudioProcessor {
 public:
-    PluginProcessor();
+    explicit PluginProcessor(DspEngine engine = DspEngine::Reimplementation);
+    DspEngine dspEngine() const { return selectedEngine.load(std::memory_order_relaxed); }
+
+    bool setDspEngine(DspEngine engine);
 
     void prepareToPlay(double rate, int blockSize) override;
     void releaseResources() override {}
@@ -65,12 +68,14 @@ public:
     void setBufferedAudio(bool enabled);
 
 private:
+    friend struct EngineStartupCheck;
     bool postEditorControl(TimedControlEvent event);
     enum class PowerState : std::uint8_t { Off, On, ColdOn };
     struct EditorSettings {
         float input = 0, output = 0;
         bool visual = false, buffered = false;
         PowerState power = PowerState::On;
+        DspEngine engine = DspEngine::Original; // Sessions before editor state version 6.
     };
     std::unique_ptr<StreamingBoard> replaceBoard(std::unique_ptr<StreamingBoard> candidate, const EditorSettings* settings = nullptr);
     void applyEditorSettings(const EditorSettings& settings);
@@ -86,6 +91,7 @@ private:
     juce::String stateError;
     juce::AudioParameterFloat* inputGain = nullptr; // Owned by AudioProcessor.
     juce::AudioParameterFloat* outputLevel = nullptr;
+    std::atomic<DspEngine> selectedEngine;
     std::atomic<bool> visual{true};
     std::atomic<bool> buffered{false};
     std::atomic<bool> powerOn{true};
@@ -97,7 +103,7 @@ private:
     std::optional<PanelView> currentPanel;
     std::atomic<std::int64_t> clipUntilMs{0}, midiUntilMs{0};
     AudioBridge bridge;
-    bool resetBridge = false;
+    bool resetBridge = false, switchingEngine = false;
     std::atomic<bool> audioError{false};
     std::atomic<int> currentProgram{1}, pendingProgram{-1};
 };

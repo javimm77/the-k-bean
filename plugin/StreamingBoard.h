@@ -1,6 +1,7 @@
 #pragma once
 
 #include "headless_arm.h"
+#include "controller_dsp.h"
 
 #include <array>
 #include <atomic>
@@ -30,7 +31,7 @@ public:
 
     explicit StreamingBoard(Image image, const std::optional<ProjectState>& state = {}, bool jit = true,
                             bool scanPanel = true, std::optional<PowerOn> powerOn = {},
-                            AirRoute defaultAir = AirRoute::Direct);
+                            AirRoute defaultAir = AirRoute::Direct, DspEngine engine = DspEngine::Original);
     ~StreamingBoard();
 
     // Audio words use the low 24 bits. Event arrival is the zero-based frame within this block.
@@ -40,7 +41,8 @@ public:
     // Transfer ownership of the buffers until finishRender. One render can be outstanding.
     void startRender(RenderBuffers& buffers, bool mirrorMono, ProcessingMode mode);
     void finishRender(RenderBuffers& buffers);
-    ProjectState projectState(bool* normalApplication = nullptr, bool usePhysicalRouting = false);
+    ProjectState projectState(bool* normalApplication = nullptr, bool usePhysicalRouting = false,
+                              bool* canSwitchEngine = nullptr);
     int currentProgram() const;
     const PanelState& panelState() const { return lastPanel; }
     const PanelLayout& panelLayout() const;

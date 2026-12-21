@@ -529,8 +529,7 @@ private:
         juce::Slider slider;
         bool dragging = false;
     };
-    struct Selector {
-        juce::Label label, active;
+    struct Menu {
         juce::ComboBox control;
         int handledItem = 0;
 
@@ -543,6 +542,10 @@ private:
             control.setSelectedId(item, juce::dontSendNotification);
             handledItem = control.getSelectedId();
         }
+    };
+
+    struct Selector : Menu {
+        juce::Label label, active;
     };
 
     void updateAppearanceButton() {
@@ -776,6 +779,20 @@ private:
         }
         advancedValues.back().setTooltip("A.I.R. Room is audible in Direct mode");
 
+        auto& dspEngine = engineMenu.control;
+        advancedPanel.addAndMakeVisible(dspEngine);
+        dspEngine.setComponentID("pod-dsp-engine");
+        dspEngine.setTitle("DSP Engine");
+        dspEngine.setTooltip("Switch between takes. Audio pauses briefly and effect tails restart.");
+        dspEngine.addItem("Original DSP", 1);
+        dspEngine.addItem("DSP Reimplementation", 2);
+        dspEngine.onChange = [this] {
+            if (const auto id = engineMenu.control.getSelectedId()) {
+                engineMenu.handledItem = id;
+                processor.setDspEngine(id == 1 ? DspEngine::Original : DspEngine::Reimplementation);
+                timerCallback();
+            }
+        };
         advancedPanel.addAndMakeVisible(dspBuffer);
         dspBuffer.setComponentID("pod-dsp-buffer");
         dspBuffer.setTitle("DSP Buffer");
@@ -813,6 +830,7 @@ private:
         for (auto& button : startupButtons)
             button.setBounds(startup.removeFromLeft(148).reduced(3, 0));
         dspBuffer.setBounds(startup.removeFromLeft(172).reduced(3, 0));
+        engineMenu.control.setBounds(startup.removeFromLeft(240).reduced(3, 0));
         const auto column = row.getWidth() / 4;
         auto reverb = row.removeFromLeft(column).reduced(6, 0);
         reverbTypeLabel.setBounds(reverb.removeFromTop(22));
@@ -829,6 +847,9 @@ private:
         dspBuffer.setButtonText(buffered ? "DSP Buffer: 1 block" : "DSP Buffer: 0 blocks");
         dspBuffer.setToggleState(buffered, juce::dontSendNotification);
         const auto available = view && view->state.advancedAvailable;
+        engineMenu.control.setEnabled(!view || available);
+        if (engineMenu.canRefresh())
+            engineMenu.showItem(processor.dspEngine() == DspEngine::Original ? 1 : 2);
         reverbType.setEnabled(available);
         if (!reverbType.isPopupActive())
             reverbType.setSelectedId(view ? 1 + view->state.roomReverb : 0, juce::dontSendNotification);
@@ -1181,6 +1202,7 @@ private:
     juce::Label reverbTypeLabel;
     juce::ComboBox reverbType;
     juce::TextButton dspBuffer;
+    Menu engineMenu;
     std::array<juce::Label, 3> advancedLabels;
     std::array<juce::Slider, 3> advancedValues;
     std::array<juce::TextButton, 3> startupButtons{

@@ -1,5 +1,5 @@
 #include "StreamingBoard.h"
-#include "dsp_context.h"
+#include "streaming_dsp.h"
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +61,7 @@ struct Request {
     ProjectState* snapshot{};
     bool* normalApplication{};
     bool usePhysicalRouting = false;
+    bool* canSwitchEngine{};
 };
 
 struct StopBoard {};
@@ -145,9 +146,9 @@ private:
 class StreamingBoard::Worker {
 public:
     Worker(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
-           std::optional<PowerOn> powerOn, AirRoute defaultAir)
-        : thread([this, image = std::move(image), state, jit, scanPanel, powerOn, defaultAir] {
-            run(*image, state, jit, scanPanel, powerOn, defaultAir);
+           std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)
+        : thread([this, image = std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine] {
+            run(*image, state, jit, scanPanel, powerOn, defaultAir, engine);
         }) {
         try {
             std::unique_lock lock(gate);
@@ -245,7 +246,7 @@ private:
     }
 
     void run(std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
-             bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept;
+             bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine) noexcept;
 
     std::mutex clientGate, gate;
     // Keep the worker warm by default on Apple Silicon. KBEAN_SPIN_US overrides
@@ -276,13 +277,12 @@ private:
 class StreamingBoard::Worker::BoardClock final : public HeadlessArmClock {
 public:
     BoardClock(Worker& worker, std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
-               bool jit, std::optional<PowerOn> powerOn, AirRoute defaultAir)
-        : HeadlessArmClock(slotTicks), worker(worker),
+               bool jit, std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)
+        : HeadlessArmClock(slotTicks), worker(worker), dsp(image, jit, engine),
           arm(HeadlessArm::NativeDspStartup{}, image, dsp,
               state ? std::span(state->presetFlash) : std::span<const std::uint8_t>{},
               state ? std::span(state->globalFlash) : std::span<const std::uint8_t>{},
-              state ? std::span(state->modelFlash) : std::span<const std::uint8_t>{}),
-          context(dsp, false, jit, false, jit ? Dma5Mode::Batch : Dma5Mode::PerWord, true) {
+              state ? std::span(state->modelFlash) : std::span<const std::uint8_t>{}) {
         ProjectState defaultPanel;
         defaultPanel.panelAdc[7] = 1023;
         defaultPanel.route |= 8;
@@ -310,6 +310,8 @@ public:
             collectMidi();
         for (;;) {
             if (arm.dispatchControl(end)) {
+                if (!block)
+                    return;
                 collectMidi();
                 if (!audioEnabled && arm.normalAppReady()) {
                     arm.advance(frameBoundary(arm.tick()));
@@ -326,8 +328,16 @@ public:
     void drainSlots(std::uint64_t until) override {
         while (nextSlot <= until) {
             bool first = nextSlot % frameTicks != 0;
-            if (block && first && position == block->input.size())
-                exchangeBlock();
+            if (block && first && position == block->input.size()) {
+                try {
+                    exchangeBlock();
+                } catch (const StopBoard&) {
+                    // A board replacement can arrive mid-SHI transaction. With
+                    // the host buffers released, finish this controller call on
+                    // silence before destroying the suspended DSP context.
+                    check(!block, "Stopped with host audio still attached");
+                }
+            }
             // The ARM is waiting through this interval. Keep each slot timestamp
             // and stop at this host block's last slot before requesting more input.
             auto count = std::min<std::uint64_t>((until - nextSlot) / slotTicks + 1, slotEvents.size());
@@ -347,7 +357,7 @@ public:
                 slotEvents[count - 1].data = 1;
 
             const auto replies = std::span(slotReplies).first(count);
-            context.send(std::span(slotEvents).first(count), replies);
+            dsp.sendSlots(std::span(slotEvents).first(count), replies);
             const auto mono = block && block->mirrorMono && !arm.stereoOutput();
             for (const auto& reply : replies) {
                 check(reply.hasPcm == !first, "Unexpected DSP codec slot order");
@@ -365,6 +375,9 @@ public:
 
     void synchronize(std::uint64_t tick) override { send(tick, Op::probe); }
     bool ready(std::uint64_t tick) override { return send(tick, Op::ready).value != 0; }
+    void selectDspImage(unsigned mode) override {
+        dsp.selectImage(mode, dspCycle(arm.tick()), nextSlot % frameTicks != 0);
+    }
     void resetDsp(std::uint64_t tick, bool asserted) override { send(tick, Op::reset, {}, asserted); }
 
     void startWord(std::uint64_t tick) override {
@@ -383,7 +396,7 @@ public:
 
 private:
     Timeline::Reply send(std::uint64_t tick, Op operation, Stereo input = {}, std::uint32_t data = 0) {
-        return context.send({dspCycle(tick), operation, input, data});
+        return dsp.send({dspCycle(tick), operation, input, data});
     }
 
     // KBEAN_BLOCK_STATS=<file>: wall vs on-CPU time the worker spends per host block.
@@ -463,6 +476,8 @@ private:
         for (;;) {
             auto& request = worker.nextRequest();
             if (request.snapshot) {
+                if (request.canSwitchEngine)
+                    *request.canSwitchEngine = arm.panelState().advancedAvailable;
                 *request.snapshot = arm.projectState();
                 const auto normal = arm.normalAppReady() && !arm.serviceActive() && !arm.cabinetTuningActive();
                 if (request.normalApplication)
@@ -514,9 +529,8 @@ private:
     }
 
     Worker& worker;
-    HeadlessDsp dsp;
+    StreamingDsp dsp;
     HeadlessArm arm;
-    DspContext context;
 #ifdef _WIN32
     AudioThreadPriority audioPriority;
 #endif
@@ -533,7 +547,7 @@ private:
 };
 
 void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
-                                 bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir) noexcept {
+                                 bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine) noexcept {
 #ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     mach_timebase_info_data_t tb{};
@@ -547,7 +561,7 @@ void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std:
     AudioWorkgroupMembership workgroup;
 #endif
     try {
-        BoardClock clock{*this, image, state, jit, powerOn, defaultAir};
+        BoardClock clock{*this, image, state, jit, powerOn, defaultAir, engine};
         clock.stream(scanPanel);
     } catch (const StopBoard&) {
         return;
@@ -562,8 +576,8 @@ void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std:
 }
 
 StreamingBoard::StreamingBoard(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
-                               std::optional<PowerOn> powerOn, AirRoute defaultAir)
-    : worker(std::make_unique<Worker>(std::move(image), state, jit, scanPanel, powerOn, defaultAir)),
+                               std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)
+    : worker(std::make_unique<Worker>(std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine)),
       lastPanel(worker->initialPanel) {}
 
 StreamingBoard::~StreamingBoard() = default;
@@ -590,9 +604,9 @@ void StreamingBoard::finishRender(RenderBuffers& buffers) {
     worker->finishRender(buffers, lastPanel);
 }
 
-ProjectState StreamingBoard::projectState(bool* normalApplication, bool usePhysicalRouting) {
+ProjectState StreamingBoard::projectState(bool* normalApplication, bool usePhysicalRouting, bool* canSwitchEngine) {
     ProjectState result;
-    worker->submit({nullptr, &result, normalApplication, usePhysicalRouting});
+    worker->submit({nullptr, &result, normalApplication, usePhysicalRouting, canSwitchEngine});
     return result;
 }
 

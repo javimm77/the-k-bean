@@ -134,10 +134,19 @@ std::uint32_t HeadlessArm::jackPins() const {
 }
 
 void HeadlessArm::initializeStartupInputs(bool extendedStartup, bool settledPanel) {
-    // At the normal-mode checkpoint the initial polls have settled the ADC
-    // and digital inputs. Startup consumes the arrow presses before normal mode.
-    for (unsigned index = 0; index < panelAdc.size(); ++index)
-        store(adcRecords + index * 0x2c + 8, 8, 2);
+    if (settledPanel) {
+        seedDigitalReadings();
+        // 0x80009308 fills 16 history cells. Another 16 scans converge even
+        // for a full-scale ten-bit input. Drain the rotating ADC reports as
+        // at startup so the first live scan does not synthesize a pot edit.
+        for (unsigned i = 0; i < 32; ++i) {
+            scanPanelAdc();
+            while (nextPanelAdc()) {}
+        }
+    } else {
+        for (unsigned index = 0; index < panelAdc.size(); ++index)
+            store(adcRecords + index * 0x2c + 8, 8, 2);
+    }
     store(sampleIndex, extendedStartup ? 2 : 11, 4);
     const auto repeatLeft = extendedStartup ? 1u : 50u;
     const auto heldButtons = panelDigital & (startupArrowMask | saveButtonMask | tapButtonMask);
@@ -150,8 +159,6 @@ void HeadlessArm::initializeStartupInputs(bool extendedStartup, bool settledPane
         }
         store(record + 3, 3, 1);
     }
-    if (settledPanel)
-        seedPanelReadings();
     store(0x400005ac, 150, 4);
     store(0x400005b0, 50, 4);
     store(0x400022d0, 7, 1); // Enable buttons, selectors and jacks.
@@ -220,13 +227,10 @@ void HeadlessArm::restoreProjectPanel(const ProjectState& state) {
     panelAdc = state.panelAdc;
     panelSelectors = state.panelSelectors;
     panelDigital = (state.route & 6) | (state.guitarJack << 3);
-    seedPanelReadings();
     store(routingMask, state.route, 1);
     store(settingsCountdown, 1000, 4);
-}
-
-void HeadlessArm::seedPanelReadings() {
-    // Sample stationary inputs without generating an edit after boot or session restore.
+    seedDigitalReadings();
+    // Session restore preserves exact positions without replaying cold acquisition.
     for (unsigned channel = 0; channel < panelAdc.size(); ++channel) {
         const auto record = adcRecords + channel * 0x2c;
         const unsigned sample = panelAdc[channel];
@@ -242,6 +246,9 @@ void HeadlessArm::seedPanelReadings() {
         for (unsigned index = 0; index < 16; ++index)
             store(record + 12 + 2 * index, sample, 2);
     }
+}
+
+void HeadlessArm::seedDigitalReadings() {
     for (unsigned index = 0; index < 6; ++index) {
         const auto record = digitalRecords + index * 4;
         const auto position = index < 2 ? load(0x80021343 + index * 16 + (panelSelectors[index] ^ 15), 1)

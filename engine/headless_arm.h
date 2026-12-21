@@ -18,7 +18,7 @@
 
 namespace pod {
 
-class HeadlessDsp;
+class ControllerDsp;
 
 enum class ClockedArmPath {
     Original, BatchedWaits, NativeLiveAmplifier, NativeLiveTransport,
@@ -80,6 +80,7 @@ public:
     virtual void drainSlots(std::uint64_t until) = 0;
     virtual void synchronize(std::uint64_t) {}
     virtual bool ready(std::uint64_t tick) = 0;
+    virtual void selectDspImage(unsigned) {}
     virtual void resetDsp(std::uint64_t tick, bool asserted) = 0;
     virtual void startWord(std::uint64_t tick) = 0;
     virtual std::uint8_t finishByte(std::uint64_t tick, std::uint8_t byte) = 0;
@@ -106,11 +107,11 @@ public:
     std::vector<std::uint8_t> presetFlashImage();
     std::vector<std::uint8_t> globalFlashImage();
     std::vector<std::uint8_t> modelFlashImage();
-    HeadlessArm(std::span<const std::uint8_t> image, HeadlessDsp& dsp,
+    HeadlessArm(std::span<const std::uint8_t> image, ControllerDsp& dsp,
                 std::span<const std::uint8_t> presetFlash = {},
                 std::span<const std::uint8_t> globalFlash = {},
                 std::span<const std::uint8_t> modelFlash = {});
-    HeadlessArm(NativeDspStartup, std::span<const std::uint8_t> image, HeadlessDsp& dsp,
+    HeadlessArm(NativeDspStartup, std::span<const std::uint8_t> image, ControllerDsp& dsp,
                 std::span<const std::uint8_t> presetFlash = {},
                 std::span<const std::uint8_t> globalFlash = {},
                 std::span<const std::uint8_t> modelFlash = {});
@@ -218,7 +219,7 @@ private:
     };
 
     class UnicornCpu;
-    HeadlessArm(std::unique_ptr<ReferenceCpu> reference, std::span<const std::uint8_t> image, HeadlessDsp& dsp,
+    HeadlessArm(std::unique_ptr<ReferenceCpu> reference, std::span<const std::uint8_t> image, ControllerDsp& dsp,
                 std::span<const std::uint8_t> presetFlash, std::span<const std::uint8_t> globalFlash,
                 std::span<const std::uint8_t> modelFlash);
     void readMemory(std::uint32_t address, std::span<std::uint8_t> bytes);
@@ -343,7 +344,7 @@ private:
     void setNativeMidiChannel(unsigned channel);
     void restoreNativeProjectTone(const ProjectState& state);
     void initializeStartupInputs(bool extendedStartup, bool settledPanel = false);
-    void seedPanelReadings();
+    void seedDigitalReadings();
     unsigned initializeStartupDisplay();
     void initializeCabinetTuning();
     void cabinetTuningInput(unsigned id, unsigned action);
@@ -437,7 +438,7 @@ private:
     std::uint32_t panelPins() const;
     void stopOnError() noexcept;
 
-    HeadlessDsp& dsp;
+    ControllerDsp& dsp;
     const std::vector<std::uint8_t> romImage;
     std::unique_ptr<std::array<std::uint8_t, 0x4000>> nativeSram;
     std::optional<PreparedPresetBank> recallPresets;
@@ -447,7 +448,7 @@ private:
     std::uint64_t nextPanelPoll = 0, panelPollEnd = 0;
     std::array<std::uint8_t, 2> panelSelectors{10, 9}; // Raw mux nibbles, effects then amp.
     std::uint16_t panelDigital = 6;
-    bool samplingPanel = false;
+    bool samplingPanel = false, physicalPanelAtBoot = false;
     bool midiSettingsPending = false;
     bool midiDumpFilledEmptyStaging = false;
     unsigned menuDumpRequest = 0;

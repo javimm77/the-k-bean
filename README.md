@@ -2,6 +2,8 @@
 
 The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor. It is available as a VST3 plug-in and a standalone app for Windows and Linux x86-64, with experimental standalone, VST3 and Audio Unit builds for Apple Silicon. It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
+**New in 2.0** · Choose between two DSP engines in **Advanced**. New instances use the faster C++ engine. Older projects reopen with the original DSP emulator. Both require your own copy of firmware 2.54. [Download](#download) · [Choose an engine](#choose-a-dsp-engine) · [Build from source](#build-from-source)
+
 **Compact**
 
 ![Compact view with factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-compact.png)
@@ -12,33 +14,50 @@ The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processo
 
 ## How it works
 
-- The DSP56300 emulator models the original DSP56364 chip and runs its original firmware. AsmJit supports recompilation of selected DSP instruction sequences to host code. The digital signal path operates on 24-bit samples at the device's native 31,250 Hz rate, with resampling to the DAW or audio interface rate. [DSP56300 emulator](https://github.com/dsp56300/dsp56300) · [AsmJit](https://github.com/dsp56300/asmjit).
+- Both engines process 24-bit samples at 31,250 Hz, with resampling to the host rate. **DSP Reimplementation** runs the guitar algorithms in C++ using fixed-point arithmetic and data from the firmware. **Original DSP** runs the firmware on an emulated DSP56364. AsmJit recompiles selected instruction sequences for the host CPU. [DSP56300 emulator](https://github.com/dsp56300/dsp56300) · [AsmJit](https://github.com/dsp56300/asmjit).
 - Native C++ reimplements the behavior of the original LPC2210 ARM controller. It handles the panel, MIDI, preset storage and the timing of messages to the DSP. Unicorn served as the development reference for comparing the C++ controller against the original ARM firmware. [Unicorn](https://www.unicorn-engine.org/).
 - JUCE provides the plug-in wrappers, standalone audio and MIDI setup, and both editor layouts. Its source tree includes the Steinberg VST3 SDK and the zlib implementation used to read the firmware container. [JUCE](https://github.com/juce-framework/JUCE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## What this version covers
 
-The original firmware supplies the amp models, cabinets, effects and factory presets. You can use all 36 preset slots, select Manual mode, set Tap tempo, tune your guitar, switch A.I.R. between Direct and Amp, and edit parameters over DAW MIDI. The plug-in adds input and output trim and saves the active tone and control settings with the DAW project.
+The K-Bean includes 32 amp models, 15 cabinets plus No Cabinet, effects and the original factory presets. You can use all 36 preset slots, select Manual mode, set Tap tempo, tune your guitar, switch A.I.R. between Direct and Amp, and edit parameters over DAW MIDI. The plug-in adds input and output trim and saves the active tone and control settings with the DAW project.
 
 The physical FBV pedalboard and its connector protocol are outside the plug-in's scope. Use DAW MIDI for external control. The original analog input and output circuitry is also outside the emulation boundary. Your audio interface provides the guitar input. Switch between the Compact and Hardware editors from either view.
 
 ## Download
 
+For an offline build, download the [2.0 source with pinned dependencies](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-source-with-dependencies.tar.gz) and follow the [manual build instructions](BUILDING.md#manual-dependency-setup).
+
 For use in a DAW, extract the plug-in ZIP and follow the [installation and firmware steps](#install-and-load-the-firmware).
 
-- [The K-Bean 1.5 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-windows-x86_64.zip)
-- [The K-Bean 1.5 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-linux-x86_64.zip)
-- [The K-Bean 1.5 for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-macos-arm64.zip)
+- [The K-Bean 2.0 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-windows-x86_64.zip)
+- [The K-Bean 2.0 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-linux-x86_64.zip)
+- [The K-Bean 2.0 for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-macos-arm64.zip)
 
 To play without a DAW, extract a **standalone** ZIP and follow the [audio and MIDI setup steps](#run-the-standalone-app).
 
-- [The K-Bean 1.5 Standalone for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-standalone-windows-x86_64.zip)
-- [The K-Bean 1.5 Standalone for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-standalone-linux-x86_64.zip)
-- [The K-Bean 1.5 Standalone for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v1.5.0/The-K-Bean-1.5.0-standalone-macos-arm64.zip)
+- [The K-Bean 2.0 Standalone for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-standalone-windows-x86_64.zip)
+- [The K-Bean 2.0 Standalone for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-standalone-linux-x86_64.zip)
+- [The K-Bean 2.0 Standalone for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-standalone-macos-arm64.zip)
 
-All builds require your local firmware 2.54 MPF. Find the platform requirements, checksums and corresponding source on the [release page](https://github.com/javimm77/the-k-bean/releases/tag/v1.5.0).
+All builds require your local firmware 2.54 MPF. Find the platform requirements, checksums and corresponding source on the [release page](https://github.com/javimm77/the-k-bean/releases/tag/v2.0.0).
 
 **macOS on Apple Silicon.** The experimental downloads require macOS 15 or newer. Playback with firmware on a Mac is still pending. If you can test it, please report your macOS version and audio interface, and the DAW version if applicable. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
+
+## Choose a DSP engine
+
+Open **Advanced** in either editor layout. The menu next to **DSP Buffer** selects the engine for this instance.
+
+| Engine | When to use it |
+| --- | --- |
+| **DSP Reimplementation** | The default for new instances and the first standalone launch. Use it for lower CPU load when playing or running multiple tracks. |
+| **Original DSP** | Runs the original DSP program. Projects and standalone settings saved before 2.0 select this engine automatically. |
+
+Switch between takes. Audio pauses briefly, MIDI arriving during that pause is discarded and delay and reverb tails restart. The current preset or Manual tone, unsaved edits, routing, gains and buffer setting stay in place. The tuner and service modes always use the emulator. Return to guitar mode to change engines.
+
+**Upgrading from 1.x.** Replace the old bundle and rescan your plug-ins. Open an existing project, select DSP Reimplementation if you want to switch, then save a new copy. The DAW saves the engine with each instance. The standalone app remembers it on normal exit. Keep your original project if you may return to 1.x.
+
+**Performance.** In a 48 kHz single-track test with 64-sample blocks and DSP Buffer at 0, the C++ engine used about 91% less process CPU time on Windows and 85% less on Linux under WSL2. Both engines produced identical audio in these tests and reported 84 samples of latency. These figures come from a Ryzen 9 9950X3D running a dedicated JUCE test host with the editor closed. Results vary with the computer, driver and workload. If you hear crackles at 64 samples, try 128 in the audio interface settings.
 
 ## Build from source
 

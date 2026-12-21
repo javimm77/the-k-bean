@@ -89,6 +89,8 @@ Mode1Jit::Mode1Jit(DSP& dsp) : dsp(dsp), firstInstruction(dsp.getInstructionCoun
     const auto blockConfig = config;
     config.getBlockConfig = [this, blockConfig](TWord pc) {
         auto bounded = blockConfig;
+        // Before the cabinet coefficients arrive M1 is zero (reverse carry).
+        bounded.aguSupportBitreverse = pc == 0x211;
         bounded.maxInstructionsPerBlock = cyclesAt(pc) ? blocks[pc].decoded : 1;
         return bounded;
     };

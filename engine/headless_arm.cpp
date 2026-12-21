@@ -1,6 +1,6 @@
 #include "headless_arm.h"
 #include "arm_parameter_timing.h"
-#include "headless_dsp.h"
+#include "controller_dsp.h"
 #include "recall_amplifier.h"
 
 #include <algorithm>
@@ -336,7 +336,7 @@ std::vector<std::uint8_t> copyFlashRegion(std::span<const std::uint8_t> image, u
 
 } // namespace
 
-HeadlessArm::HeadlessArm(NativeDspStartup, std::span<const std::uint8_t> image, HeadlessDsp& dsp,
+HeadlessArm::HeadlessArm(NativeDspStartup, std::span<const std::uint8_t> image, ControllerDsp& dsp,
                          std::span<const std::uint8_t> presetFlash, std::span<const std::uint8_t> globalFlash,
                          std::span<const std::uint8_t> modelFlash)
     : dsp(dsp), romImage(copyArmImage(image)),
@@ -346,7 +346,7 @@ HeadlessArm::HeadlessArm(NativeDspStartup, std::span<const std::uint8_t> image, 
       nativeModelFlash(copyFlashRegion(modelFlash, modelFlashSize)) {}
 
 HeadlessArm::HeadlessArm(std::unique_ptr<ReferenceCpu> reference, std::span<const std::uint8_t> image,
-                         HeadlessDsp& dsp, std::span<const std::uint8_t> presetFlash,
+                         ControllerDsp& dsp, std::span<const std::uint8_t> presetFlash,
                          std::span<const std::uint8_t> globalFlash, std::span<const std::uint8_t> modelFlash)
     : dsp(dsp), romImage(copyArmImage(image)), cpu(std::move(reference)) {
     constexpr std::size_t flashSize = 0x80000;
@@ -521,6 +521,7 @@ void HeadlessArm::bootWithSettings(HeadlessArmClock& scheduler, std::uint64_t st
     const bool service = !factoryReset && (panelAtPowerOn & tapButtonMask);
     const bool cabinetTuning = !factoryReset && !service && (panelAtPowerOn & saveButtonMask);
     if (physicalPanel) {
+        physicalPanelAtBoot = true;
         panelAdc = physicalPanel->panelAdc;
         panelSelectors = physicalPanel->panelSelectors;
         panelDigital = (physicalPanel->route & 6u) | (physicalPanel->guitarJack << 3);
@@ -1314,7 +1315,17 @@ void HeadlessArm::panelProgram(unsigned program, bool report, int arrow, std::op
             changeSaveMode(false);
         return;
     }
+    if (program == programCount + 1) {
+        enterTuner();
+        return;
+    }
     if (!program) {
+        if (load(manualMode, 1)) {
+            // Repeated PC 0 still passes through 0x800182b8 and the application queue.
+            advance(cycle + 282 + advanceApplicationQueue());
+            refreshScheduledPanel();
+            return;
+        }
         enterManual(false);
         return;
     }
@@ -1330,7 +1341,8 @@ void HeadlessArm::panelProgram(unsigned program, bool report, int arrow, std::op
         adjustment = -768 + 354 * leavingManual;
     } else if (decodedPanelMidi()) {
         adjustment = -527 + 349 * leavingManual;
-        tail = -40 + 198 * leavingManual;
+        // On leaving Manual, 0x80017fd0 refreshes Tap using the incoming tempo.
+        tail = -40 - 81 * leavingManual;
     }
     recallNativePreset(program, 2013 + adjustment, 338 + tail, report ? std::optional{0u} : std::nullopt);
     if (report)
@@ -1578,6 +1590,7 @@ void HeadlessArm::recallNativePreset(std::uint8_t program, unsigned entryTicks, 
                                      std::optional<unsigned> queuedTicks, bool bankImport) {
     if (!recallPresets || program < 1 || program > programCount)
         fail("Unsupported native Program Change", program);
+    const auto decodedManualExit = !queuedTicks && load(manualMode, 1);
     const auto queueTicks = queuedTicks ? *queuedTicks : advanceApplicationQueue();
     leaveManual();
     const auto overlayTicks = resetPanelRecall();
@@ -1605,7 +1618,7 @@ void HeadlessArm::recallNativePreset(std::uint8_t program, unsigned entryTicks, 
     }
     const auto tapTicks = refreshPanelTap();
     // Fixed instructions after the last SHI byte, plus the conditional panel work.
-    const auto displayTicks = bankImport ? refreshNativeNormalDisplay() : finishRecallPanel();
+    const auto displayTicks = (bankImport || decodedManualExit) ? refreshNativeNormalDisplay() : finishRecallPanel();
     advance(cycle + tailTicks + 5 * edited + tapTicks + displayTicks);
     ++nativeRecalls;
 }
@@ -2882,15 +2895,17 @@ void HeadlessArm::nativeWahEnable(bool enabled) {
     clockedFeatureWrite(driveTail + 175, enabled ? 4 : 0, enabled ? 0 : 4);
     // With FBV disconnected, 0x8000dbd8 only runs its notification path on enable.
     const bool notify = static_cast<std::uint32_t>(enabled) != load(0x40002308, 1);
+    unsigned mirrorTicks = 0;
     if (notify) {
         // 0x8000d5c8 mirrors the disconnected expression-position byte.
         const auto fbvPosition = load(0x400000d5, 1);
         if (fbvPosition != load(0x400022ff, 1)) {
+            mirrorTicks = 7; // 0x8000d608 skips seven instructions when the mirror already matches.
             store(0x400022ff, fbvPosition, 1);
             store(0x400022f7, 1, 1);
         }
     }
-    advance(cycle + (notify ? 1261 : 307 + 7 * edited) + finishRecallPanel());
+    advance(cycle + (notify ? 1261 + mirrorTicks : 307 + 7 * edited) + finishRecallPanel());
 }
 
 void HeadlessArm::nativeRotarySpread(unsigned position) {
@@ -4046,6 +4061,7 @@ void HeadlessArm::clockedDspUpload(unsigned mode, unsigned gap) {
     constexpr auto resetSet = gpio + 0x24, resetClear = gpio + 0x2c;
     const auto firstBootWord = cycle + gap;
     advance(firstBootWord - 100'347);
+    clock->selectDspImage(mode);
     gpioWrite(resetClear, reset);
     advance(cycle + 80'100);
     gpioWrite(resetSet, reset);
@@ -4402,7 +4418,7 @@ void HeadlessArm::onMmio(bool writing, std::uint32_t address, int size, std::uin
         value = pins[(address - gpio) / 16] & direction;
         if (address == gpio + 0x10)
             value |= panelPins() & ~direction;
-        if (nextPanelPoll && address == gpio + 0x30)
+        if ((physicalPanelAtBoot || nextPanelPoll) && address == gpio + 0x30)
             value |= jackPins() & ~direction;
         if (address == gpio) {
             value &= ~ready;
@@ -4435,7 +4451,8 @@ void HeadlessArm::onMmio(bool writing, std::uint32_t address, int size, std::uin
     } else if (address == adcData) {
         value = 0x80000000;
         const auto selectChannel = load(adcData - 4) & 0xff;
-        if (nextPanelPoll && std::has_single_bit(selectChannel))
+        // Cold startup also scans the physical panel before timed polling starts.
+        if ((physicalPanelAtBoot || nextPanelPoll) && std::has_single_bit(selectChannel))
             value |= std::uint32_t(panelAdc[std::countr_zero(selectChannel)]) << 6;
     } else {
         return;
