@@ -2905,7 +2905,10 @@ void HeadlessArm::nativeWahEnable(bool enabled) {
             store(0x400022f7, 1, 1);
         }
     }
-    advance(cycle + (notify ? 1261 + mirrorTicks : 307 + 7 * edited) + finishRecallPanel());
+    // The panel check at 0x80010c44 costs seven extra ticks on an edited
+    // preset, independently of the expression mirror branch at 0x8000d608.
+    const auto tail = notify ? 1254 + mirrorTicks : 307;
+    advance(cycle + tail + 7 * edited + finishRecallPanel());
 }
 
 void HeadlessArm::nativeRotarySpread(unsigned position) {

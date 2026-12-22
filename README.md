@@ -2,7 +2,9 @@
 
 The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor. It is available as a VST3 plug-in and a standalone app for Windows and Linux x86-64, with experimental standalone, VST3 and Audio Unit builds for Apple Silicon. It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
-**New in 2.0** · Choose between two DSP engines in **Advanced**. New instances use the faster C++ engine. Older projects reopen with the original DSP emulator. Both require your own copy of firmware 2.54. [Download](#download) · [Choose an engine](#choose-a-dsp-engine) · [Build from source](#build-from-source)
+**2.0.1** fixes MIDI Wah timing after preset changes in both DSP engines.
+
+Choose between two DSP engines in **Advanced**. New instances use the faster C++ engine. Older projects reopen with the original DSP emulator. Both require your own copy of firmware 2.54. [Download](#download) · [Choose an engine](#choose-a-dsp-engine) · [Build from source](#build-from-source)
 
 **Compact**
 
@@ -26,21 +28,21 @@ The physical FBV pedalboard and its connector protocol are outside the plug-in's
 
 ## Download
 
-For an offline build, download the [2.0 source with pinned dependencies](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-source-with-dependencies.tar.gz) and follow the [manual build instructions](BUILDING.md#manual-dependency-setup).
+For an offline build, download the [2.0.1 source with pinned dependencies](https://github.com/javimm77/the-k-bean/releases/download/v2.0.1/The-K-Bean-2.0.1-source-with-dependencies.tar.gz) and follow the [manual build instructions](BUILDING.md#manual-dependency-setup).
 
 For use in a DAW, extract the plug-in ZIP and follow the [installation and firmware steps](#install-and-load-the-firmware).
 
-- [The K-Bean 2.0 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-windows-x86_64.zip)
-- [The K-Bean 2.0 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-linux-x86_64.zip)
-- [The K-Bean 2.0 for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-macos-arm64.zip)
+- [The K-Bean 2.0.1 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.1/The-K-Bean-2.0.1-windows-x86_64.zip)
+- [The K-Bean 2.0.1 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.1/The-K-Bean-2.0.1-linux-x86_64.zip)
+- [The K-Bean 2.0.1 for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.0.1/The-K-Bean-2.0.1-macos-arm64.zip)
 
 To play without a DAW, extract a **standalone** ZIP and follow the [audio and MIDI setup steps](#run-the-standalone-app).
 
-- [The K-Bean 2.0 Standalone for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-standalone-windows-x86_64.zip)
-- [The K-Bean 2.0 Standalone for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-standalone-linux-x86_64.zip)
-- [The K-Bean 2.0 Standalone for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.0.0/The-K-Bean-2.0.0-standalone-macos-arm64.zip)
+- [The K-Bean 2.0.1 Standalone for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.1/The-K-Bean-2.0.1-standalone-windows-x86_64.zip)
+- [The K-Bean 2.0.1 Standalone for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.0.1/The-K-Bean-2.0.1-standalone-linux-x86_64.zip)
+- [The K-Bean 2.0.1 Standalone for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.0.1/The-K-Bean-2.0.1-standalone-macos-arm64.zip)
 
-All builds require your local firmware 2.54 MPF. Find the platform requirements, checksums and corresponding source on the [release page](https://github.com/javimm77/the-k-bean/releases/tag/v2.0.0).
+All builds require your local firmware 2.54 MPF. Find the platform requirements, checksums and corresponding source on the [release page](https://github.com/javimm77/the-k-bean/releases/tag/v2.0.1).
 
 **macOS on Apple Silicon.** The experimental downloads require macOS 15 or newer. Playback with firmware on a Mac is still pending. If you can test it, please report your macOS version and audio interface, and the DAW version if applicable. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
 
