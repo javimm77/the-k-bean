@@ -1,8 +1,6 @@
 #include "StreamingBoard.h"
 #include "streaming_dsp.h"
-#ifndef _WIN32
 #include "fiber.h"
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -11,6 +9,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -34,6 +33,19 @@
 #endif
 
 namespace pod {
+
+// An explicit choice in a session takes precedence over this startup default.
+AudioProcessing defaultAudioProcessing() {
+    const char* choice = std::getenv("KBEAN_INLINE");
+    if (choice && (*choice == '0' || *choice == '1'))
+        return *choice == '1' ? AudioProcessing::Inline : AudioProcessing::Worker;
+#if defined(__linux__) || defined(_WIN32)
+    return AudioProcessing::Inline;
+#else
+    return AudioProcessing::Worker;
+#endif
+}
+
 namespace {
 
 using Timeline = Mode1Timeline;
@@ -76,23 +88,6 @@ struct StopBoard {};
 void check(bool valid, const char* message) {
     if (!valid)
         throw std::runtime_error(message);
-}
-
-// Whether the board runs on the thread that asks for audio, or on a thread of its own that
-// each request is handed to. KBEAN_INLINE=0 or 1 overrides the platform's default.
-bool runsBoardInline() {
-#ifdef _WIN32
-    return false; // A Windows fiber stays on the thread that created it.
-#else
-    const char* choice = std::getenv("KBEAN_INLINE");
-    if (choice && (*choice == '0' || *choice == '1'))
-        return *choice == '1';
-#ifdef __linux__
-    return true;
-#else
-    return false; // Not measured on this platform yet.
-#endif
-#endif
 }
 
 #ifdef __APPLE__
@@ -191,10 +186,10 @@ private:
 class StreamingBoard::Worker {
 public:
     Worker(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
-           std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)
-        : startup{std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine} {
+           std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine, AudioProcessing processing)
+        : startup{std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine},
+          inlineBoard(processing == AudioProcessing::Inline) {
         try {
-#ifndef _WIN32
             if (inlineBoard) {
                 board.emplace(&Worker::boardEntry, this, boardStackBytes);
                 board->resume(); // Boots the board. It yields at its first request.
@@ -202,7 +197,6 @@ public:
                     std::rethrow_exception(error);
                 return;
             }
-#endif
             thread = std::thread([this] { threadMain(); });
             std::unique_lock lock(gate);
             changed.wait(lock, [&] { return initialized || stopped; });
@@ -220,7 +214,6 @@ public:
         std::scoped_lock client(clientGate);
         std::unique_lock lock(gate);
         waitIdle(lock);
-#ifndef _WIN32
         if (inlineBoard) {
             lock.unlock();
             pending = &request;
@@ -230,7 +223,6 @@ public:
             check(!stopped, "The POD board has stopped");
             return;
         }
-#endif
         pending = &request;
         wake.store(true, std::memory_order_release);
         changed.notify_all();
@@ -242,10 +234,8 @@ public:
         std::unique_lock lock(gate);
         check(!bufferedBlock, "The previous POD render has not been collected");
         waitIdle(lock);
-#ifndef _WIN32
         if (inlineBoard && !thread.joinable())
             thread = std::thread([this] { helperMain(); });
-#endif
         std::swap(bufferedAudio, buffers);
         bufferedAudio.reports.clear();
         bufferedBlock.emplace(RenderBlock{bufferedAudio.input, bufferedAudio.output, bufferedAudio.events,
@@ -294,11 +284,15 @@ private:
         changed.notify_all();
         if (thread.joinable())
             thread.join();
-#ifndef _WIN32
         // The board is waiting for a request. It unwinds when it finds itself stopped.
-        if (board && !boardFinished)
-            board->resume();
-#endif
+        if (board && !boardFinished) {
+            try {
+                board->resume();
+            } catch (const std::system_error&) {
+                // Windows could not convert the caller. There is no stack to unwind
+                // on a failed boot, and teardown must never throw into the host.
+            }
+        }
     }
 
     // The board is busy while its own thread serves a request, or while the helper renders a block.
@@ -325,7 +319,6 @@ private:
 
     // Called by the board: completes the request it was given and waits for the next one.
     Request& nextRequest() {
-#ifndef _WIN32
         if (inlineBoard) {
             pending = nullptr;
             // Whoever resumes the board has set the next request, or stopped it.
@@ -335,7 +328,6 @@ private:
                 throw StopBoard{};
             return *pending;
         }
-#endif
         std::unique_lock lock(gate);
         pending = nullptr;
         wake.store(false, std::memory_order_release);
@@ -350,7 +342,6 @@ private:
 
     void run() noexcept;
     void threadMain() noexcept;
-#ifndef _WIN32
     void helperMain() noexcept;
 
     static void boardEntry(void* self) noexcept {
@@ -361,10 +352,9 @@ private:
 
     // The controller's code and the native engine nest far less deep than this.
     static constexpr std::size_t boardStackBytes = 1024 * 1024;
-#endif
 
     const Startup startup;
-    const bool inlineBoard = runsBoardInline();
+    const bool inlineBoard;
     std::mutex clientGate, gate;
     // Keep the worker warm by default on Apple Silicon. KBEAN_SPIN_US overrides
     // the duration on every platform, including zero to sleep immediately.
@@ -391,10 +381,8 @@ private:
     PanelState bufferedPanel;
     std::optional<RenderBlock> bufferedBlock;
     Request bufferedRequest;
-#ifndef _WIN32
     std::optional<Fiber> board;
     bool boardFinished = false;
-#endif
     // The board's own thread, or inline the helper for buffered renders, started at the first one.
     std::thread thread;
 };
@@ -626,8 +614,9 @@ private:
             block = request.audio;
             worker.realtimeBlocks.store(block->mode == ProcessingMode::Realtime, std::memory_order_relaxed);
 #ifdef _WIN32
-            // The host's audio callback waits for this thread to complete the block.
-            audioPriority.setRealtime(block->mode == ProcessingMode::Realtime);
+            // Only our dedicated worker owns this MMCSS registration. Never change host priority.
+            if (!worker.inlineBoard)
+                audioPriority.setRealtime(block->mode == ProcessingMode::Realtime);
 #endif
             break;
         }
@@ -705,13 +694,15 @@ void StreamingBoard::Worker::threadMain() noexcept {
     run();
 }
 
-#ifndef _WIN32
 // Inline, a buffered render has to proceed while its caller returns: this thread resumes the
 // board for it. Requests that are waited for never come here.
 void StreamingBoard::Worker::helperMain() noexcept {
 #ifdef __APPLE__
     requestRealtimeThread();
     AudioWorkgroupMembership workgroup;
+#endif
+#ifdef _WIN32
+    AudioThreadPriority priority;
 #endif
     std::unique_lock lock(gate);
     for (;;) {
@@ -722,17 +713,28 @@ void StreamingBoard::Worker::helperMain() noexcept {
         wake.store(false, std::memory_order_release);
         lock.unlock();
         pending = &bufferedRequest;
-        board->resume();
+#ifdef _WIN32
+        priority.setRealtime(bufferedBlock->mode == ProcessingMode::Realtime);
+#endif
+        try {
+            board->resume();
+        } catch (...) {
+            lock.lock();
+            error = std::current_exception();
+            stopped = true;
+            rendering = false;
+            changed.notify_all();
+            return;
+        }
         lock.lock();
         rendering = false;
         changed.notify_all();
     }
 }
-#endif
 
 StreamingBoard::StreamingBoard(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
-                               std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)
-    : worker(std::make_unique<Worker>(std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine)),
+                               std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine, AudioProcessing processing)
+    : worker(std::make_unique<Worker>(std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine, processing)),
       lastPanel(worker->initialPanel) {}
 
 StreamingBoard::~StreamingBoard() = default;

@@ -14,7 +14,9 @@ public:
     explicit PluginProcessor(DspEngine engine = DspEngine::Reimplementation);
     DspEngine dspEngine() const { return selectedEngine.load(std::memory_order_relaxed); }
 
-    bool setDspEngine(DspEngine engine);
+    bool setDspEngine(DspEngine engine) { return switchProcessing(engine, std::nullopt); }
+    AudioProcessing audioProcessing() const { return selectedProcessing.load(std::memory_order_relaxed); }
+    bool setAudioProcessing(AudioProcessing mode) { return switchProcessing(std::nullopt, mode); }
 
     void prepareToPlay(double rate, int blockSize) override;
     void releaseResources() override {}
@@ -69,11 +71,13 @@ public:
 
 private:
     friend struct EngineStartupCheck;
+    bool switchProcessing(std::optional<DspEngine> engine, std::optional<AudioProcessing> mode);
     bool postEditorControl(TimedControlEvent event);
     enum class PowerState : std::uint8_t { Off, On, ColdOn };
     struct EditorSettings {
         float input = 0, output = 0;
         bool visual = false, buffered = false;
+        AudioProcessing processing = defaultAudioProcessing();
         PowerState power = PowerState::On;
         DspEngine engine = DspEngine::Original; // Sessions before editor state version 6.
     };
@@ -92,6 +96,7 @@ private:
     juce::AudioParameterFloat* inputGain = nullptr; // Owned by AudioProcessor.
     juce::AudioParameterFloat* outputLevel = nullptr;
     std::atomic<DspEngine> selectedEngine;
+    std::atomic<AudioProcessing> selectedProcessing{defaultAudioProcessing()};
     std::atomic<bool> visual{true};
     std::atomic<bool> buffered{false};
     std::atomic<bool> powerOn{true};

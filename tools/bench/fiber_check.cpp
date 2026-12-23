@@ -11,8 +11,12 @@
 #include <thread>
 #include <vector>
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
+#endif
+
+#ifdef _WIN32
+#include <windows.h>
 #endif
 
 namespace {
@@ -65,6 +69,31 @@ std::thread::id onOtherThread(pod::Fiber& fiber) {
     return id;
 }
 
+#ifdef _WIN32
+void hostOwnership() {
+    expect(!IsThreadAFiber(), "plain host thread at start");
+    Task task([](pod::Fiber& self) {
+        for (int i = 0; i < 2048; ++i)
+            self.yield();
+    });
+    for (int i = 0; i < 1024; ++i) {
+        task.fiber.resume();
+        expect(!IsThreadAFiber(), "ordinary callback returns as a thread");
+    }
+    int cookie = 0;
+    void* host = ConvertThreadToFiberEx(&cookie, FIBER_FLAG_FLOAT_SWITCH);
+    expect(host != nullptr, "host conversion succeeds");
+    if (!host)
+        return;
+    while (!task.done) {
+        task.fiber.resume();
+        expect(IsThreadAFiber() && GetCurrentFiber() == host && GetFiberData() == &cookie,
+               "host retains its own fiber and data");
+    }
+    expect(ConvertFiberToThread() != 0, "host owns conversion at shutdown");
+}
+#endif
+
 void ordering() {
     std::string log;
     Task task([&](pod::Fiber& self) {
@@ -91,11 +120,15 @@ void stackDepth() {
         result = descend(depth);
     }, 1024 * 1024);
     task.fiber.resume();
+#ifndef _WIN32
     const auto before = task.fiber.stackUsed();
+#endif
     task.fiber.resume();
     expect(task.done && result == expected, "deep frames stay intact on the fiber's stack");
+#ifndef _WIN32
     expect(task.fiber.stackUsed() >= 200 * 1024 && task.fiber.stackUsed() <= 1024 * 1024 && before < 64 * 1024,
            "stackUsed reports the high-water mark");
+#endif
 }
 
 void migration() {
@@ -186,7 +219,7 @@ void manyFibers() {
     expect(sum == 2000ull * 1999, "stacks are released with their fibers");
 }
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
 void floatingPointControl() {
     const auto original = _mm_getcsr();
     constexpr unsigned flushToZero = 0x8000, denormalsAreZero = 0x0040, controlBits = 0xffc0;
@@ -208,13 +241,16 @@ void floatingPointControl() {
 } // namespace
 
 int main() {
+#ifdef _WIN32
+    hostOwnership();
+#endif
     ordering();
     stackDepth();
     migration();
     exceptions();
     nesting();
     manyFibers();
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
     floatingPointControl();
 #endif
     std::printf(failures ? "%d fiber checks failed\n" : "fiber checks passed\n", failures);

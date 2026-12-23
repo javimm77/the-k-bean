@@ -44,7 +44,7 @@ constexpr unsigned selectorDetents = 16;
 constexpr auto selectorStart = juce::MathConstants<float>::pi;
 constexpr auto selectorStep = juce::MathConstants<float>::twoPi / selectorDetents;
 constexpr unsigned tunerLamp = 1u << 8, flatLamp = 1u << 9, sharpLamp = 1u << 10;
-constexpr int advancedHeight = 111;
+constexpr int advancedHeight = 150;
 constexpr int hardwareHeight = 210, hardwareFooterHeight = 78;
 using AdvancedControl = PluginProcessor::AdvancedControl;
 
@@ -793,6 +793,29 @@ private:
                 timerCallback();
             }
         };
+        advancedPanel.addAndMakeVisible(engineLabel);
+        engineLabel.setText("DSP Engine", juce::dontSendNotification);
+        advancedPanel.addAndMakeVisible(processingLabel);
+        processingLabel.setText("Audio Processing", juce::dontSendNotification);
+        auto& processing = processingMenu.control;
+        advancedPanel.addAndMakeVisible(processing);
+        processing.setComponentID("pod-audio-processing");
+        processing.setTitle("Audio Processing");
+        processing.setTooltip("Inline runs on the host audio thread. Worker uses a separate thread. "
+                              "Switch between takes. Audio pauses briefly and effect tails restart.");
+#ifdef __APPLE__
+        processing.addItem("Inline (Experimental)", 1);
+#else
+        processing.addItem("Inline (Recommended)", 1);
+#endif
+        processing.addItem("Worker (Compatibility)", 2);
+        processing.onChange = [this] {
+            if (const auto id = processingMenu.control.getSelectedId()) {
+                processingMenu.handledItem = id;
+                processor.setAudioProcessing(id == 1 ? AudioProcessing::Inline : AudioProcessing::Worker);
+                timerCallback();
+            }
+        };
         advancedPanel.addAndMakeVisible(dspBuffer);
         dspBuffer.setComponentID("pod-dsp-buffer");
         dspBuffer.setTitle("DSP Buffer");
@@ -827,10 +850,16 @@ private:
         advancedPanel.setBounds(bounds);
         auto row = advancedPanel.getLocalBounds().withTrimmedTop(8);
         auto startup = row.removeFromBottom(39).reduced(3, 5);
+        const int width = startup.getWidth() / 4;
         for (auto& button : startupButtons)
-            button.setBounds(startup.removeFromLeft(148).reduced(3, 0));
-        dspBuffer.setBounds(startup.removeFromLeft(172).reduced(3, 0));
-        engineMenu.control.setBounds(startup.removeFromLeft(240).reduced(3, 0));
+            button.setBounds(startup.removeFromLeft(width).reduced(3, 0));
+        dspBuffer.setBounds(startup.reduced(3, 0));
+        auto audio = row.removeFromBottom(39).reduced(6, 5);
+        auto engine = audio.removeFromLeft(audio.getWidth() / 2);
+        engineLabel.setBounds(engine.removeFromLeft(100));
+        engineMenu.control.setBounds(engine.withTrimmedRight(16));
+        processingLabel.setBounds(audio.removeFromLeft(145));
+        processingMenu.control.setBounds(audio);
         const auto column = row.getWidth() / 4;
         auto reverb = row.removeFromLeft(column).reduced(6, 0);
         reverbTypeLabel.setBounds(reverb.removeFromTop(22));
@@ -850,6 +879,9 @@ private:
         engineMenu.control.setEnabled(!view || available);
         if (engineMenu.canRefresh())
             engineMenu.showItem(processor.dspEngine() == DspEngine::Original ? 1 : 2);
+        processingMenu.control.setEnabled(!view || available);
+        if (processingMenu.canRefresh())
+            processingMenu.showItem(processor.audioProcessing() == AudioProcessing::Inline ? 1 : 2);
         reverbType.setEnabled(available);
         if (!reverbType.isPopupActive())
             reverbType.setSelectedId(view ? 1 + view->state.roomReverb : 0, juce::dontSendNotification);
@@ -1202,7 +1234,8 @@ private:
     juce::Label reverbTypeLabel;
     juce::ComboBox reverbType;
     juce::TextButton dspBuffer;
-    Menu engineMenu;
+    Menu engineMenu, processingMenu;
+    juce::Label engineLabel, processingLabel;
     std::array<juce::Label, 3> advancedLabels;
     std::array<juce::Slider, 3> advancedValues;
     std::array<juce::TextButton, 3> startupButtons{

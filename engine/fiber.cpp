@@ -1,6 +1,52 @@
 #include "fiber.h"
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <system_error>
+
+namespace pod {
+
+class Fiber::Platform {
+public:
+    Platform(Entry entry, void* argument, std::size_t stackBytes) : entry(entry), argument(argument) {
+        fiber = CreateFiberEx(0, stackBytes, FIBER_FLAG_FLOAT_SWITCH, start, this);
+        if (!fiber)
+            throw std::system_error(GetLastError(), std::system_category(), "create board fiber");
+    }
+
+    ~Platform() { DeleteFiber(fiber); }
+
+    void resume() {
+        // The DAW can move successive calls between threads or use fibers itself.
+        // Own a conversion only for this call and never reuse a previous caller.
+        const bool convert = !IsThreadAFiber();
+        caller = convert ? ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH) : GetCurrentFiber();
+        if (!caller)
+            throw std::system_error(GetLastError(), std::system_category(), "convert board caller");
+        SwitchToFiber(fiber);
+        if (convert)
+            ConvertFiberToThread();
+    }
+
+    void yield() noexcept { SwitchToFiber(caller); }
+
+private:
+    static void CALLBACK start(void* data) noexcept {
+        auto& self = *static_cast<Platform*>(data);
+        self.entry(self.argument);
+        self.yield(); // Returning from a Windows fiber entry would exit the host thread.
+        std::terminate();
+    }
+
+    Entry entry;
+    void* argument;
+    void* fiber;
+    void* caller = nullptr;
+};
+#else
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -294,16 +340,17 @@ private:
 #endif
 #endif
 };
+#endif
 
 Fiber::Fiber(Entry entry, void* argument, std::size_t stackBytes)
     : platform(std::make_unique<Platform>(entry, argument, stackBytes)) {}
 
 Fiber::~Fiber() = default;
 
-void Fiber::resume() noexcept { platform->resume(); }
+void Fiber::resume() { platform->resume(); }
 void Fiber::yield() noexcept { platform->yield(); }
+#ifndef _WIN32
 std::size_t Fiber::stackUsed() const noexcept { return platform->stackUsed(); }
+#endif
 
 } // namespace pod
-
-#endif

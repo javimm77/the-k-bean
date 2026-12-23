@@ -13,12 +13,13 @@ constexpr auto minInputGainDb = -24.0f;
 constexpr auto maxInputGainDb = 24.0f;
 constexpr auto minOutputLevelDb = -60.0f;
 constexpr auto maxOutputLevelDb = 12.0f;
-constexpr std::array<std::uint8_t, 4> editorSignature{'G', 'A', 'I', 6};
+constexpr std::array<std::uint8_t, 4> editorSignature{'G', 'A', 'I', 7};
 constexpr auto gainStateSize = editorSignature.size() + sizeof(float);
 constexpr auto editorStateSize = gainStateSize + sizeof(float) + 1;
 constexpr auto powerStateSize = editorStateSize + 1;
 constexpr auto bufferStateSize = powerStateSize + 1;
 constexpr auto engineStateSize = bufferStateSize + 1;
+constexpr auto processingStateSize = engineStateSize + 1;
 constexpr auto hardwarePanelKey = "hardwarePanel";
 
 std::mutex preferencesGate;
@@ -93,14 +94,19 @@ void PluginProcessor::prepareToPlay(double rate, int blockSize) {
     setLatencySamples(bridge.latencySamples());
 }
 
-bool PluginProcessor::setDspEngine(DspEngine engine) {
+bool PluginProcessor::switchProcessing(std::optional<DspEngine> requestedEngine,
+                                       std::optional<AudioProcessing> requestedMode) {
     // Message thread only. Freeze the old board at a block boundary, including
     // the last buffered block, without holding the callback lock during boot.
     {
         std::scoped_lock lock(configurationGate);
-        if (engine == dspEngine())
+        const auto engine = requestedEngine.value_or(dspEngine());
+        const auto mode = requestedMode.value_or(audioProcessing());
+        if (engine == dspEngine() && mode == audioProcessing())
             return true;
         try {
+            if (mode > AudioProcessing::Inline)
+                throw std::runtime_error("Invalid audio processing mode");
             if (engine > DspEngine::Reimplementation)
                 throw std::runtime_error("Invalid DSP engine");
             if (board) {
@@ -111,12 +117,13 @@ bool PluginProcessor::setDspEngine(DspEngine engine) {
                 bool available = false;
                 const auto state = board->projectState(nullptr, false, &available);
                 if (!available)
-                    throw std::runtime_error("Return to guitar mode to switch DSP engines.");
+                    throw std::runtime_error("Return to guitar mode to change processing.");
                 auto candidate = std::make_unique<StreamingBoard>(image, state, true, true, std::nullopt,
-                    StreamingBoard::AirRoute::Direct, engine);
+                    StreamingBoard::AirRoute::Direct, engine, mode);
                 replaceBoard(std::move(candidate));
             }
             selectedEngine.store(engine, std::memory_order_relaxed);
+            selectedProcessing.store(mode, std::memory_order_relaxed);
             stateError.clear();
         } catch (const std::exception& error) {
             const juce::ScopedLock callbackLock(getCallbackLock());
@@ -216,7 +223,7 @@ bool PluginProcessor::loadFirmware(const juce::File& file, bool remember) {
         std::unique_ptr<StreamingBoard> candidate;
         if (poweredOn()) {
             const auto startup = normalApplication ? std::nullopt : std::optional(StreamingBoard::PowerOn{});
-            candidate = std::make_unique<StreamingBoard>(validImage, state, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine());
+            candidate = std::make_unique<StreamingBoard>(validImage, state, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine(), audioProcessing());
         }
         image = std::move(validImage);
         replaceBoard(std::move(candidate));
@@ -241,7 +248,7 @@ bool PluginProcessor::setPower(bool enabled, unsigned heldButtons) {
     try {
         if (enabled) {
             const auto startup = StreamingBoard::PowerOn{heldButtons & (HeadlessArm::panelDigitalMask & ~15u)};
-            auto candidate = std::make_unique<StreamingBoard>(image, savedState, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine());
+            auto candidate = std::make_unique<StreamingBoard>(image, savedState, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine(), audioProcessing());
             replaceBoard(std::move(candidate));
             powerOn.store(true, std::memory_order_relaxed);
             restartFromFlash = false;
@@ -314,6 +321,7 @@ void PluginProcessor::applyEditorSettings(const EditorSettings& settings) {
     setVisualPanel(settings.visual);
     updateBuffer(settings.buffered);
     selectedEngine.store(settings.engine, std::memory_order_relaxed);
+    selectedProcessing.store(settings.processing, std::memory_order_relaxed);
     powerOn.store(settings.power != PowerState::Off, std::memory_order_relaxed);
 }
 
@@ -362,6 +370,7 @@ void PluginProcessor::getStateInformation(juce::MemoryBlock& destination) {
         stream.writeByte(static_cast<char>(power));
         stream.writeBool(bufferedAudio());
         stream.writeByte(static_cast<char>(dspEngine()));
+        stream.writeByte(static_cast<char>(audioProcessing()));
     } catch (const std::exception& error) {
         stateError = juce::String::fromUTF8(error.what());
     }
@@ -375,10 +384,12 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
         auto bytes = std::span(static_cast<const std::uint8_t*>(data), static_cast<std::size_t>(size));
         EditorSettings settings;
         const auto size = bytes.size() >= ProjectState::encodedSize ? bytes.size() - ProjectState::encodedSize : bytes.size();
-        if (size == gainStateSize || size == editorStateSize || size == powerStateSize || size == bufferStateSize || size == engineStateSize) {
+        if (size == gainStateSize || size == editorStateSize || size == powerStateSize || size == bufferStateSize ||
+            size == engineStateSize || size == processingStateSize) {
             const auto record = bytes.last(size);
             const auto version = record[3];
-            const auto expectedVersion = size == editorStateSize ? 3 : size == powerStateSize ? 4 : size == bufferStateSize ? 5 : 6;
+            const auto expectedVersion = size == editorStateSize ? 3 : size == powerStateSize ? 4 : size == bufferStateSize ? 5 :
+                                         size == engineStateSize ? 6 : 7;
             if (!std::ranges::equal(record.first(3), std::span(editorSignature).first(3)) ||
                 (size == gainStateSize ? version != 1 && version != 2 : version != expectedVersion))
                 throw std::runtime_error("Unsupported editor state format");
@@ -401,6 +412,11 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
                 if (settings.engine > DspEngine::Reimplementation)
                     throw std::runtime_error("Invalid DSP engine");
             }
+            if (version >= 7) {
+                settings.processing = static_cast<AudioProcessing>(stream.readByte());
+                if (settings.processing > AudioProcessing::Inline)
+                    throw std::runtime_error("Invalid audio processing mode");
+            }
             if (!std::isfinite(settings.input) || settings.input < minInputGainDb || settings.input > maxInputGainDb ||
                 !std::isfinite(settings.output) || settings.output < minOutputLevelDb || settings.output > maxOutputLevelDb)
                 throw std::runtime_error("Invalid level settings");
@@ -409,9 +425,10 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
         const auto state = bytes.empty() ? std::nullopt : std::optional(decodeProjectState(bytes));
         std::unique_ptr<StreamingBoard> candidate;
         const bool coldBoot = settings.power == PowerState::ColdOn;
-        if (image && settings.power != PowerState::Off && (state || !board || coldBoot || settings.engine != dspEngine())) {
+        if (image && settings.power != PowerState::Off &&
+            (state || !board || coldBoot || settings.engine != dspEngine() || settings.processing != audioProcessing())) {
             const auto startup = coldBoot ? std::optional(StreamingBoard::PowerOn{}) : std::nullopt;
-            candidate = std::make_unique<StreamingBoard>(image, state, true, true, startup, StreamingBoard::AirRoute::Direct, settings.engine);
+            candidate = std::make_unique<StreamingBoard>(image, state, true, true, startup, StreamingBoard::AirRoute::Direct, settings.engine, settings.processing);
         }
         if (state || settings.power == PowerState::Off)
             savedState = state;

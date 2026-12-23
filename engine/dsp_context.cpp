@@ -29,15 +29,21 @@ public:
                 DeleteFiber(fiber);
                 throw std::system_error(error, std::system_category(), "convert board thread to fiber");
             }
-            convertedThread = true;
+            convertedCaller = GetCurrentFiber();
         }
-        ++users;
+        // A board fiber may migrate. Only contexts on the converted root fiber
+        // share ownership of its thread-local conversion.
+        ownsConversion = convertedCaller == GetCurrentFiber();
+        if (ownsConversion)
+            ++users;
     }
 
     ~Platform() {
         DeleteFiber(fiber);
-        if (--users == 0 && std::exchange(convertedThread, false))
+        if (ownsConversion && --users == 0) {
+            convertedCaller = nullptr;
             ConvertFiberToThread();
+        }
     }
 
     void resume() noexcept {
@@ -65,7 +71,8 @@ private:
     }
 
     static inline thread_local unsigned users = 0;
-    static inline thread_local bool convertedThread = false;
+    static inline thread_local void* convertedCaller = nullptr;
+    bool ownsConversion = false;
     void* caller = nullptr;
     void* fiber = nullptr;
 #else

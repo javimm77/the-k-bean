@@ -66,13 +66,13 @@ if(NOT WIN32)
         ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_PROPERTY:TheKBean,INCLUDE_DIRECTORIES>)
     target_compile_definitions(kbean_bench PRIVATE $<TARGET_PROPERTY:TheKBean,COMPILE_DEFINITIONS>)
     target_link_libraries(kbean_bench PRIVATE TheKBean)
-
-    # Self-check of the stack switch that the inline board runs on (not built by default).
-    find_package(Threads REQUIRED)
-    add_executable(kbean_fiber_check EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tools/bench/fiber_check.cpp)
-    target_compile_features(kbean_fiber_check PRIVATE cxx_std_20)
-    target_link_libraries(kbean_fiber_check PRIVATE pod_headless_board Threads::Threads)
 endif()
+
+# Self-check of the stack switch that the inline board runs on (not built by default).
+find_package(Threads REQUIRED)
+add_executable(kbean_fiber_check EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tools/bench/fiber_check.cpp)
+target_compile_features(kbean_fiber_check PRIVATE cxx_std_20)
+target_link_libraries(kbean_fiber_check PRIVATE pod_headless_board Threads::Threads)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The same host with the plugin's code in a shared object that is linked the way the VST3

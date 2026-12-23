@@ -12,7 +12,7 @@ namespace pod {
 class TimelineHooks;
 
 // Preserves the interpreter stack when the DSP waits inside the SHI DO loop.
-// One thread at a time drives this object. On Windows it stays on the thread that built it.
+// One thread at a time drives this object. A Windows caller must stay on its original fiber.
 class DspContext {
 public:
     DspContext(HeadlessDsp& dsp, bool collectTrace, bool useJit, bool profileDma, Dma5Mode dma5Mode,

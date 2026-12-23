@@ -48,14 +48,21 @@ All builds require your local firmware 2.54 MPF. Find the platform requirements,
 
 ## Choose a DSP engine
 
-Open **Advanced** in either editor layout. The menu next to **DSP Buffer** selects the engine for this instance.
+Open **Advanced** in either editor layout. Use **DSP Engine** to choose how this instance runs the POD algorithms.
 
 | Engine | When to use it |
 | --- | --- |
 | **DSP Reimplementation** | The default for new instances and the first standalone launch. Use it for lower CPU load when playing or running multiple tracks. |
 | **Original DSP** | Runs the original DSP program. Projects and standalone settings saved before 2.0 select this engine automatically. |
 
-Switch between takes. Audio pauses briefly, MIDI arriving during that pause is discarded and delay and reverb tails restart. The current preset or Manual tone, unsaved edits, routing, gains and buffer setting stay in place. The tuner and service modes always use the emulator. Return to guitar mode to change engines.
+**Audio Processing** controls where the engine runs. You can use either setting with either DSP engine.
+
+- **Inline** runs synchronous processing on the calling thread. This is the default on Windows and Linux. It is experimental on macOS.
+- **Worker** uses a separate thread. Try it if your host has trouble with Inline. This is the macOS default.
+
+**DSP Buffer** is independent. Choosing one block still uses a background thread for buffered audio. The project saves Audio Processing for each instance and the standalone app remembers it on normal exit. Existing projects without this setting use the platform default. Setting `KBEAN_INLINE=0` (Worker) or `KBEAN_INLINE=1` (Inline) before launch changes that default. Saved choices take precedence.
+
+Change either menu between takes. Audio pauses briefly, MIDI arriving during that pause is discarded and delay and reverb tails restart. The current preset or Manual tone, unsaved edits, routing, gains and buffer setting stay in place. The tuner and service modes always use the emulator. Return to guitar mode to change either menu. Save a separate project copy if you need to return to an earlier plug-in version.
 
 **Upgrading from 1.x.** Replace the old bundle and rescan your plug-ins. Open an existing project, select DSP Reimplementation if you want to switch, then save a new copy. The DAW saves the engine with each instance. The standalone app remembers it on normal exit. Keep your original project if you may return to 1.x.
 

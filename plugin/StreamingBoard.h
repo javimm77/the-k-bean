@@ -9,6 +9,9 @@
 
 namespace pod {
 
+enum class AudioProcessing : std::uint8_t { Worker, Inline };
+AudioProcessing defaultAudioProcessing();
+
 class StreamingBoard {
 public:
     using Stereo = std::array<std::uint32_t, 2>;
@@ -31,7 +34,8 @@ public:
 
     explicit StreamingBoard(Image image, const std::optional<ProjectState>& state = {}, bool jit = true,
                             bool scanPanel = true, std::optional<PowerOn> powerOn = {},
-                            AirRoute defaultAir = AirRoute::Direct, DspEngine engine = DspEngine::Original);
+                            AirRoute defaultAir = AirRoute::Direct, DspEngine engine = DspEngine::Original,
+                            AudioProcessing processing = defaultAudioProcessing());
     ~StreamingBoard();
 
     // Audio words use the low 24 bits. Event arrival is the zero-based frame within this block.
