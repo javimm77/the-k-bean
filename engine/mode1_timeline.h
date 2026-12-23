@@ -79,6 +79,7 @@ private:
     bool booting() const { return resetHeld || waitingForImage; }
     void initializeRecompiler();
     void boundary(Word pc);
+    void watchHeldRequest();
     void deliver(const Event& event, Word pc, uint64_t cycle);
     void queueInterrupt(Word vector);
     bool dispatch(Word pc, uint64_t cycle);
@@ -119,6 +120,9 @@ private:
     // PCs where tryJit can run a span or fast-forward a wait; see TimelineHooks.
     std::array<std::uint8_t, 0x1000> loopMask{};
     std::uint64_t checkAt = 0;
+    // An interrupt request is pending that the mask in heldMask held back at the last boundary.
+    bool held = false;
+    Word heldMask = 0;
     std::uint64_t skippedShiPolls = 0;
     std::uint64_t skippedDma0Polls = 0;
     std::uint64_t dma0RepeatBlocks = 0;

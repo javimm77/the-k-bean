@@ -1,5 +1,8 @@
 #include "StreamingBoard.h"
 #include "streaming_dsp.h"
+#ifndef _WIN32
+#include "fiber.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -45,6 +48,10 @@ std::uint64_t dspCycle(std::uint64_t tick) {
     return tick / 12 * 25 + (tick % 12 * 25 + 11) / 12;
 }
 
+// A slot is a whole number of DSP cycles, so consecutive slots need no second conversion.
+static_assert(slotTicks % 12 == 0);
+constexpr std::uint64_t slotCycles = slotTicks / 12 * 25;
+
 struct RenderBlock {
     std::span<const StreamingBoard::Stereo> input;
     std::span<StreamingBoard::Stereo> output;
@@ -70,6 +77,36 @@ void check(bool valid, const char* message) {
     if (!valid)
         throw std::runtime_error(message);
 }
+
+// Whether the board runs on the thread that asks for audio, or on a thread of its own that
+// each request is handed to. KBEAN_INLINE=0 or 1 overrides the platform's default.
+bool runsBoardInline() {
+#ifdef _WIN32
+    return false; // A Windows fiber stays on the thread that created it.
+#else
+    const char* choice = std::getenv("KBEAN_INLINE");
+    if (choice && (*choice == '0' || *choice == '1'))
+        return *choice == '1';
+#ifdef __linux__
+    return true;
+#else
+    return false; // Not measured on this platform yet.
+#endif
+#endif
+}
+
+#ifdef __APPLE__
+void requestRealtimeThread() {
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    mach_timebase_info_data_t tb{};
+    if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.numer != 0) {
+        const auto toAbs = [&](uint64_t ns) { return static_cast<uint32_t>((ns * tb.denom) / tb.numer); };
+        thread_time_constraint_policy_data_t p{toAbs(2'900'000), toAbs(2'000'000), toAbs(2'700'000), 1};
+        thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY,
+                          reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    }
+}
+#endif
 
 #ifdef _WIN32
 class AudioThreadPriority {
@@ -143,14 +180,30 @@ private:
 
 } // namespace
 
+// Runs the board, which waits for its next request in the middle of the controller's code.
+//
+// Inline, the board is a fiber: a request resumes it on the calling thread, and it yields when
+// it wants the next one. No other thread is involved, so an audio callback costs no context
+// switch and its timing does not depend on a second thread being scheduled. Only a buffered
+// render, which has to proceed while the caller does something else, borrows a helper thread.
+//
+// Otherwise the board owns a thread, and every request is handed to it and awaited.
 class StreamingBoard::Worker {
 public:
     Worker(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
            std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)
-        : thread([this, image = std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine] {
-            run(*image, state, jit, scanPanel, powerOn, defaultAir, engine);
-        }) {
+        : startup{std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine} {
         try {
+#ifndef _WIN32
+            if (inlineBoard) {
+                board.emplace(&Worker::boardEntry, this, boardStackBytes);
+                board->resume(); // Boots the board. It yields at its first request.
+                if (error)
+                    std::rethrow_exception(error);
+                return;
+            }
+#endif
+            thread = std::thread([this] { threadMain(); });
             std::unique_lock lock(gate);
             changed.wait(lock, [&] { return initialized || stopped; });
             if (error)
@@ -167,6 +220,17 @@ public:
         std::scoped_lock client(clientGate);
         std::unique_lock lock(gate);
         waitIdle(lock);
+#ifndef _WIN32
+        if (inlineBoard) {
+            lock.unlock();
+            pending = &request;
+            board->resume();
+            if (error)
+                std::rethrow_exception(error);
+            check(!stopped, "The POD board has stopped");
+            return;
+        }
+#endif
         pending = &request;
         wake.store(true, std::memory_order_release);
         changed.notify_all();
@@ -178,12 +242,19 @@ public:
         std::unique_lock lock(gate);
         check(!bufferedBlock, "The previous POD render has not been collected");
         waitIdle(lock);
+#ifndef _WIN32
+        if (inlineBoard && !thread.joinable())
+            thread = std::thread([this] { helperMain(); });
+#endif
         std::swap(bufferedAudio, buffers);
         bufferedAudio.reports.clear();
         bufferedBlock.emplace(RenderBlock{bufferedAudio.input, bufferedAudio.output, bufferedAudio.events,
                                            bufferedAudio.reports, bufferedPanel, mirrorMono, mode});
         bufferedRequest.audio = &*bufferedBlock;
-        pending = &bufferedRequest;
+        if (inlineBoard)
+            rendering = true;
+        else
+            pending = &bufferedRequest;
         wake.store(true, std::memory_order_release);
         changed.notify_all();
     }
@@ -205,6 +276,15 @@ public:
 private:
     class BoardClock;
 
+    struct Startup {
+        Image image;
+        std::optional<ProjectState> state;
+        bool jit, scanPanel;
+        std::optional<PowerOn> powerOn;
+        AirRoute defaultAir;
+        DspEngine engine;
+    };
+
     void stop() {
         {
             std::scoped_lock lock(gate);
@@ -212,42 +292,79 @@ private:
             wake.store(true, std::memory_order_release);
         }
         changed.notify_all();
-        thread.join();
+        if (thread.joinable())
+            thread.join();
+#ifndef _WIN32
+        // The board is waiting for a request. It unwinds when it finds itself stopped.
+        if (board && !boardFinished)
+            board->resume();
+#endif
     }
 
+    // The board is busy while its own thread serves a request, or while the helper renders a block.
     void waitIdle(std::unique_lock<std::mutex>& lock) {
-        changed.wait(lock, [&] { return !pending || stopped; });
+        changed.wait(lock, [&] { return !(inlineBoard ? rendering : pending != nullptr) || stopped; });
         if (error)
             std::rethrow_exception(error);
         check(!stopped, "The POD board has stopped");
     }
 
+    // Stay on-core briefly: a core that idles between blocks drops to a low clock on Apple Silicon.
+    void spinUntilWoken(std::unique_lock<std::mutex>& lock) {
+        if (!spinNs || !realtimeBlocks.load(std::memory_order_relaxed))
+            return;
+        lock.unlock();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(spinNs);
+        while (!wake.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+#if defined(__aarch64__)
+            __builtin_arm_yield();
+#endif
+        }
+        lock.lock();
+    }
+
+    // Called by the board: completes the request it was given and waits for the next one.
     Request& nextRequest() {
+#ifndef _WIN32
+        if (inlineBoard) {
+            pending = nullptr;
+            // Whoever resumes the board has set the next request, or stopped it.
+            if (!stopped)
+                board->yield();
+            if (stopped)
+                throw StopBoard{};
+            return *pending;
+        }
+#endif
         std::unique_lock lock(gate);
         pending = nullptr;
         wake.store(false, std::memory_order_release);
         initialized = true;
         changed.notify_all();
-        if (spinNs && realtimeBlocks.load(std::memory_order_relaxed)) {
-            // Stay on-core briefly: a core that idles between blocks drops to a low clock on Apple Silicon.
-            lock.unlock();
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(spinNs);
-            while (!wake.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
-#if defined(__aarch64__)
-                __builtin_arm_yield();
-#endif
-            }
-            lock.lock();
-        }
+        spinUntilWoken(lock);
         changed.wait(lock, [&] { return pending || stopped; });
         if (stopped)
             throw StopBoard{};
         return *pending;
     }
 
-    void run(std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
-             bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine) noexcept;
+    void run() noexcept;
+    void threadMain() noexcept;
+#ifndef _WIN32
+    void helperMain() noexcept;
 
+    static void boardEntry(void* self) noexcept {
+        auto& worker = *static_cast<Worker*>(self);
+        worker.run();
+        worker.boardFinished = true;
+    }
+
+    // The controller's code and the native engine nest far less deep than this.
+    static constexpr std::size_t boardStackBytes = 1024 * 1024;
+#endif
+
+    const Startup startup;
+    const bool inlineBoard = runsBoardInline();
     std::mutex clientGate, gate;
     // Keep the worker warm by default on Apple Silicon. KBEAN_SPIN_US overrides
     // the duration on every platform, including zero to sleep immediately.
@@ -266,11 +383,19 @@ private:
     std::atomic<bool> wake{false}; // mirrors pending || stopped for the lock-free spin
     std::exception_ptr error;
     std::atomic<int> program = 1;
-    bool initialized = false, stopped = false;
+    bool initialized = false;
+    // Atomic for the inline board: it looks at this without the gate, also on the helper thread.
+    std::atomic<bool> stopped{false};
+    bool rendering = false; // Inline: the helper thread has a buffered block to render.
     RenderBuffers bufferedAudio;
     PanelState bufferedPanel;
     std::optional<RenderBlock> bufferedBlock;
     Request bufferedRequest;
+#ifndef _WIN32
+    std::optional<Fiber> board;
+    bool boardFinished = false;
+#endif
+    // The board's own thread, or inline the helper for buffered renders, started at the first one.
     std::thread thread;
 };
 
@@ -345,9 +470,11 @@ public:
                 count = std::min<std::uint64_t>(count, 2 * (block->input.size() - position) - !first);
             auto frame = position;
             auto even = first;
+            auto due = dspCycle(nextSlot);
             for (auto& event : std::span(slotEvents).first(count)) {
                 const auto input = block && even && audioEnabled ? block->input[frame] : Stereo{};
-                event = {dspCycle(nextSlot), Op::slot, input};
+                event = {due, Op::slot, input};
+                due += slotCycles;
                 nextSlot += slotTicks;
                 frame += !even;
                 even = !even;
@@ -405,6 +532,7 @@ private:
         std::uint64_t startWall = 0, startCpu = 0, lastEnd = 0;
         std::uint64_t realtime = 0, spinUs = 0;
         std::uint64_t blocks = 0, busyWall = 0, busyCpu = 0, waitWall = 0, maxWall = 0, over = 0, frames = 0;
+        std::uint64_t stackBytes = 0; // The most stack the inline board has used.
         static std::uint64_t wall() {
             return std::chrono::duration_cast<std::chrono::nanoseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
@@ -445,10 +573,11 @@ private:
             if (++blocks % 512 == 0)
                 if (auto* f = std::fopen(path, "w")) {
                     std::fprintf(f, "blocks=%llu boardFrames=%llu busyWallMs=%.1f busyCpuMs=%.1f waitWallMs=%.1f "
-                                    "maxBlockWallUs=%.0f blocksOverBudget=%llu realtimeBlocks=%llu spinUs=%llu\n",
+                                    "maxBlockWallUs=%.0f blocksOverBudget=%llu realtimeBlocks=%llu spinUs=%llu "
+                                    "inlineStackBytes=%llu\n",
                                  (unsigned long long)blocks, (unsigned long long)frames, busyWall / 1e6, busyCpu / 1e6,
                                  waitWall / 1e6, maxWall / 1e3, (unsigned long long)over, (unsigned long long)realtime,
-                                 (unsigned long long)spinUs);
+                                 (unsigned long long)spinUs, (unsigned long long)stackBytes);
                     std::fclose(f);
                 }
         }
@@ -464,6 +593,10 @@ private:
 
     void exchangeBlock() {
         blockStats.spinUs = worker.spinNs / 1000;
+#ifndef _WIN32
+        if (blockStats.path && worker.board && blockStats.blocks % 512 == 511)
+            blockStats.stackBytes = worker.board->stackUsed();
+#endif
         check(!block || position == block->output.size(), "Incomplete POD audio block");
         if (block)
             blockStats.finish(block->input.size());
@@ -546,23 +679,11 @@ private:
     std::vector<std::uint8_t> sysex;
 };
 
-void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
-                                 bool jit, bool scanPanel, std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine) noexcept {
-#ifdef __APPLE__
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    mach_timebase_info_data_t tb{};
-    if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.numer != 0) {
-        const auto toAbs = [&](uint64_t ns) { return static_cast<uint32_t>((ns * tb.denom) / tb.numer); };
-        thread_time_constraint_policy_data_t p{toAbs(2'900'000), toAbs(2'000'000), toAbs(2'700'000), 1};
-        thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY,
-                          reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
-    }
-    // Declared after the policy so it is left before the thread exits.
-    AudioWorkgroupMembership workgroup;
-#endif
+void StreamingBoard::Worker::run() noexcept {
     try {
-        BoardClock clock{*this, image, state, jit, powerOn, defaultAir, engine};
-        clock.stream(scanPanel);
+        BoardClock clock{*this, *startup.image, startup.state, startup.jit, startup.powerOn, startup.defaultAir,
+                         startup.engine};
+        clock.stream(startup.scanPanel);
     } catch (const StopBoard&) {
         return;
     } catch (...) {
@@ -574,6 +695,40 @@ void StreamingBoard::Worker::run(std::span<const std::uint8_t> image, const std:
         changed.notify_all();
     }
 }
+
+void StreamingBoard::Worker::threadMain() noexcept {
+#ifdef __APPLE__
+    requestRealtimeThread();
+    // Declared after the policy so it is left before the thread exits.
+    AudioWorkgroupMembership workgroup;
+#endif
+    run();
+}
+
+#ifndef _WIN32
+// Inline, a buffered render has to proceed while its caller returns: this thread resumes the
+// board for it. Requests that are waited for never come here.
+void StreamingBoard::Worker::helperMain() noexcept {
+#ifdef __APPLE__
+    requestRealtimeThread();
+    AudioWorkgroupMembership workgroup;
+#endif
+    std::unique_lock lock(gate);
+    for (;;) {
+        spinUntilWoken(lock);
+        changed.wait(lock, [&] { return rendering || stopped; });
+        if (stopped)
+            return;
+        wake.store(false, std::memory_order_release);
+        lock.unlock();
+        pending = &bufferedRequest;
+        board->resume();
+        lock.lock();
+        rendering = false;
+        changed.notify_all();
+    }
+}
+#endif
 
 StreamingBoard::StreamingBoard(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
                                std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)

@@ -25,8 +25,10 @@ public:
         return std::span{packed}.subspan((base - packedBase) / 3, count);
     }
 
-    ReverbFrame render(std::span<std::uint32_t> x, std::span<Sample> y, Acc input, Sample* lastSend = nullptr) {
-        inputAndTank(x, y, input);
+    // `decoded`, when given, holds the signed value of each word of x that this code only reads.
+    ReverbFrame render(std::span<std::uint32_t> x, std::span<Sample> y, Acc input, Sample* lastSend = nullptr,
+                       std::span<const Sample> decoded = {}) {
+        inputAndTank(x, y, input, decoded);
         auto [a, b] = sumRoom(y);
         if (x[0xc] & 0x10)
             std::tie(a, b) = spring(x, y, lastSend);
@@ -35,8 +37,8 @@ public:
 
 private:
     // P:$395-$3c5. Spring uses the same input and the first tank line.
-    void inputAndTank(std::span<std::uint32_t> x, std::span<Sample> y, Acc input) {
-        const auto word = [&](unsigned address) { return s24(x[address]); };
+    void inputAndTank(std::span<std::uint32_t> x, std::span<Sample> y, Acc input, std::span<const Sample> decoded) {
+        const auto word = [&](unsigned address) { return decoded.empty() ? s24(x[address]) : decoded[address]; };
         const auto dry = reg24(input);
         x[0x97] = dry & wordMask;
         y[0x1ec] = dry;
@@ -101,12 +103,21 @@ private:
             state[0] = previousWet;
             Acc v = extended(injected) + multiply(s24(x[param + 1]), reg24(prefix));
             const auto c0 = s24(x[param + 2]), c1 = s24(x[param + 3]);
+            // Thirty all-pass stages in a row. A stage takes v from the one before and passes on
+            //     2 * (state[pair] / 2 + c1 * state[pair + 1] + c0 * word - c0 * state[pair + 2] - c1 * state[pair + 3])
+            // with word = reg24(v) and the products as multiply() gives them. No stage reads a
+            // state word that an earlier one has written in the same sample, so all but the term
+            // with word is known before v is. It is added up first, which leaves one
+            // multiplication and one addition between a stage and the next. The sums are whole
+            // numbers far inside 64 bits, so the order in which they are added does not matter.
+            const Acc k0 = 4 * Acc{c0}, k1 = 4 * Acc{c1};
             for (unsigned pair = 1; pair < 61; pair += 2) {
-                const auto word = reg24(v);
-                const Acc sum = (extended(state[pair]) >> 1) + multiply(c1, state[pair + 1]) + multiply(c0, word);
+                const Acc known =
+                    extended(state[pair]) + k1 * (Acc{state[pair + 1]} - state[pair + 3]) - k0 * state[pair + 2];
+                const Acc word = limited(v);
                 state[pair] = state[pair + 1];
-                state[pair + 1] = word;
-                v = 2 * (sum - multiply(c0, state[pair + 2]) - multiply(c1, state[pair + 3]));
+                state[pair + 1] = static_cast<Sample>(word);
+                v = known + k0 * word;
             }
             state[61] = state[62];
             state[62] = reg24(v);

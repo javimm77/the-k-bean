@@ -8,7 +8,7 @@ if(entry_offset EQUAL -1)
     message(FATAL_ERROR "Timeline interrupts require the pinned dsp56300 revision")
 endif()
 string(REPLACE "${entry}" "${entry}
-        if (const auto* hooks = pod::TimelineHooks::active; hooks && &hooks->core == this) {
+        if (const auto* hooks = pod::TimelineHooks::active(m_debugger)) {
             hooks->interrupt(_interruptVectorAddress);
             return true;
         }" source_code "${source_code}")
@@ -17,8 +17,8 @@ string(FIND "${source_code}" "${loop_step}" loop_offset)
 if(loop_offset EQUAL -1)
     message(FATAL_ERROR "Timeline loop scheduling requires the pinned dsp56300 revision")
 endif()
-string(REPLACE "${loop_step}" "            const auto* hooks = pod::TimelineHooks::active;
-            const auto blockEnd = hooks && &hooks->core == this && hooks->loopBlock
+string(REPLACE "${loop_step}" "            const auto* hooks = pod::TimelineHooks::active(m_debugger);
+            const auto blockEnd = hooks && hooks->loopBlock
                 && hooks->wants(reg.pc.var) ? hooks->loopBlock(reg.la.var) : 0;
             if (blockEnd) {
                 pcCurrentInstruction = blockEnd;

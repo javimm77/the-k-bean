@@ -1,10 +1,10 @@
 #pragma once
 
 #include "controller_dsp.h"
-#include "dsp56kEmu/debuggerinterface.h"
 #include "mode1_board.h"
 #include "mode1_dma.h"
 #include "mode1_timeline.h"
+#include "timeline_interrupts.h"
 
 #include <cstdint>
 #include <vector>
@@ -23,12 +23,14 @@ public:
     void runTimeline(Mode1Timeline::ReadEvent readEvent, Mode1Timeline::Respond respond,
                      bool collectTrace, bool useJit, bool profileDma, Dma5Mode dma5Mode, bool coldStart);
     const Mode1Timeline& timeline() const { return *activeTimeline; }
+    // The hooks the emulator calls while this board's timeline executes.
+    const TimelineHooks*& timelineHooks() { return debugger.hooks; }
 
 private:
     void receiveWord(Word word);
     void onInstruction(Word pc);
 
-    class Debugger final : public dsp56k::DebuggerInterface {
+    class Debugger final : public TimelineDebugger {
     public:
         explicit Debugger(HeadlessDsp& board);
         void onExec(Word pc) override;

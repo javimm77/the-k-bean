@@ -6,7 +6,7 @@ namespace pod {
 using namespace dsp56k;
 
 HeadlessDsp::Debugger::Debugger(HeadlessDsp& board)
-    : DebuggerInterface(board.dsp), board(board) {}
+    : TimelineDebugger(board.dsp), board(board) {}
 
 void HeadlessDsp::Debugger::onExec(Word pc) {
     board.onInstruction(pc);

@@ -11,6 +11,12 @@
 #include <optional>
 #include <stdexcept>
 
+#if defined(_MSC_VER)
+#define POD_ALWAYS_INLINE __forceinline
+#else
+#define POD_ALWAYS_INLINE [[gnu::always_inline]] inline
+#endif
+
 namespace pod::native {
 
 enum class ReplayEnd { handoff, modulation, longDelay, room, spring, air, codec, transition };
@@ -169,6 +175,7 @@ public:
     void resetForUpload() {
         clearState();
         parameters.fill(0);
+        coefficients.fill(0);
         history.fill(0);
     }
 
@@ -176,11 +183,20 @@ public:
     std::optional<LongDelay> longDelay;
     std::optional<Reverb> reverb;
 
+    // For a caller that stores into `parameters` without keeping `coefficients` in step.
     FrontEndFrame render(Sample even, Sample odd, bool effectsReady, CabinetDma* dma = nullptr) {
+        decodeCoefficients();
+        return renderDecoded(even, odd, effectsReady, dma);
+    }
+
+    // Inlined on purpose: a caller that reads a few fields of the frame, as the streaming engine
+    // does, no longer pays to record all the others for every sample.
+    POD_ALWAYS_INLINE FrontEndFrame renderDecoded(Sample even, Sample odd, bool effectsReady,
+                                                  CabinetDma* dma = nullptr) {
         setWord(0, even);
         setWord(1, odd);
         for (unsigned address = 0xe2; address <= 0xf4; address += 2)
-            setWord(address + 1, smoothWord(c(address + 1), c(address), c(0xb)));
+            setWord(address + 1, smoothWord(c(address + 1), k(address), k(0xb)));
         const bool refresh = parameters[0x16] & 1;
         if (refresh) {
             parameters[0x16] = 0;
@@ -202,7 +218,7 @@ public:
             history[0x2b3] = left;
             history[0x2b4] = right;
         }
-        const auto blend = blendInput(evenScaled, oddScaled, c(0xd), history[0x1a0], c(0xe), c(0x12e));
+        const auto blend = blendInput(evenScaled, oddScaled, k(0xd), history[0x1a0], c(0xe), c(0x12e));
         history[0x1a0] = blend.peak;
         setWord(0xe, blend.weight);
         setWord(0x12e, blend.meter);
@@ -210,7 +226,7 @@ public:
         Acc ampIn = blend.output;
         if (features & 2) {
             const auto gate = gateInput(ampIn, history[0x1a2], history[0x1a3],
-                                        c(0xf), c(0x10), c(0x13), c(0x14));
+                                        k(0xf), k(0x10), k(0x13), k(0x14));
             history[0x1a1] = reg24(ampIn);
             history[0x1a2] = gate.envelope;
             history[0x1a3] = gate.gain;
@@ -286,7 +302,8 @@ public:
         }
         if (reverb) {
             if (runEffects)
-                result.reverb = reverb->render(parameters, history, result.delay.left, &result.springSend);
+                result.reverb = reverb->render(parameters, history, result.delay.left, &result.springSend,
+                                               coefficients);
             for (unsigned index = 0; index < reverbCursorAddresses.size(); ++index)
                 result.reverbCursors[index] = history[reverbCursorAddresses[index]];
             for (unsigned index = 0; index < springStateAddresses.size(); ++index)

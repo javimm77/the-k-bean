@@ -13,6 +13,8 @@ class Peripherals56362;
 
 namespace pod {
 
+class TimelineDebugger;
+
 enum class Dma5Mode { PerWord, Audit, Batch };
 
 class Mode1Dma {
@@ -25,7 +27,8 @@ public:
 
     void enable();
     void afterBoardReset();
-    bool enabled() const { return registered; }
+    bool enabled() const { return owner != nullptr; }
+    // The enabled model of this device. It is found through the device's DSP, from any thread.
     static Mode1Dma* forDevice(const dsp56k::Peripherals56362& device);
 
     std::optional<dsp56k::TWord> read(dsp56k::TWord address);
@@ -34,6 +37,9 @@ public:
     uint64_t currentCycle() const { return cycle; }
     uint64_t cycleAt(uint64_t core) const { return core - cycleOrigin + idleCycles; }
     bool pendingLaunch() const { return launchPending; }
+    // Whether the DSP has stored into the peripheral interrupt priorities since the last clear.
+    bool prioritiesWritten() const { return priorityWrite; }
+    void clearPrioritiesWritten() { priorityWrite = false; }
     bool dma0Busy() const;
     uint64_t nextTransition() const;
     // Like nextTransition, without the DSTR status flip. Only a DSTR read can
@@ -70,6 +76,7 @@ private:
     std::array<Word, 6> controls{};
     unsigned lastChannel = 0;
     bool launchPending = false;
+    bool priorityWrite = false;
     uint64_t idleCycles = 0;
     uint64_t cycleOrigin = 0;
     uint64_t cycle = 0;
@@ -97,9 +104,7 @@ private:
     bool dtdBusy() const;
     bool packedSram();
     void launch(unsigned channel);
-    bool registered = false;
-    Mode1Dma* nextEnabled = nullptr;
-    static thread_local Mode1Dma* firstEnabled;
+    TimelineDebugger* owner = nullptr; // Where enable() registered this model.
 };
 
 } // namespace pod

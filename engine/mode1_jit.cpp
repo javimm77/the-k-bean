@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 
@@ -118,13 +119,31 @@ Mode1Jit::~Mode1Jit() {
     jit.setConfig(JitConfig{});
 }
 
+// Selects the generated code for the addressing mode at this entry. The mode follows from the
+// eight address modifiers and a few bits of SR, and deriving it costs more than most spans do,
+// so it is derived again only once one of those has changed. The DSP's entry table belongs to
+// the code of one mode: comparing it too covers a mode that the emulator selected by itself in
+// between, at a reset or after a block that changes the mode.
+void Mode1Jit::selectMode() {
+    const auto& regs = dsp.regs();
+    const auto status = regs.sr.toWord() & JitDspMode::SrModeChangeRelevantBits;
+    static_assert(sizeof regs.m == sizeof modeModifiers);
+    if (dsp.getJitEntries() == modeEntries && status == modeStatus &&
+        std::memcmp(regs.m.data(), modeModifiers.data(), sizeof modeModifiers) == 0)
+        return;
+    dsp.getJit().checkModeChange();
+    modeEntries = dsp.getJitEntries();
+    modeStatus = status;
+    for (std::size_t i = 0; i < modeModifiers.size(); ++i)
+        modeModifiers[i] = regs.m[i].toWord();
+}
+
 Mode1Jit::Word Mode1Jit::execute(Word pc) {
     const auto& block = blocks[pc];
 
-    // Finish flags written by the interpreter and select the generated code
-    // for the addressing mode at this entry.
+    // Finish flags written by the interpreter.
     dsp.getSR();
-    dsp.getJit().checkModeChange();
+    selectMode();
     const auto start = dsp.getCycles();
     const auto count = dsp.getInstructionCounter();
     dsp.execJit();

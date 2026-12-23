@@ -6,6 +6,8 @@
 
 #include <deque>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace pod {
 
@@ -23,41 +25,36 @@ public:
 private:
     using Frame = std::array<float, 2>;
 
+    // A 64-tap windowed-sinc resampler for one or two channels.
     class Converter {
     public:
-        void prepare(double inputRate, double outputRate);
+        // maximumInput is the most frames one process call is expected to receive.
+        void prepare(double inputRate, double outputRate, std::size_t channels, std::size_t maximumInput);
         void reset();
         unsigned delay() const { return bypass ? 0u : filterDelay; }
 
-        template<class Sink>
-        void push(Frame input, Sink&& sink) {
-            if (bypass) {
-                sink(input);
-                return;
-            }
-            head = (head + taps - 1) % taps;
-            history[head] = input;
-            phase += outputRate;
-            while (phase >= inputRate) {
-                phase -= inputRate;
-                const auto index = static_cast<std::size_t>(phase * phases / outputRate + 0.5);
-                const auto& weights = coefficients[index];
-                Frame sample{};
-                for (std::size_t tap = 0; tap < taps; ++tap) {
-                    const auto& frame = history[(head + tap) % taps];
-                    sample[0] += weights[tap] * frame[0];
-                    sample[1] += weights[tap] * frame[1];
-                }
-                sink(sample);
-            }
-        }
+        // Takes the next input frames, interleaved, and returns the output frames they
+        // complete, interleaved. The result is valid until the next call.
+        std::span<const float> process(std::span<const float> input);
 
     private:
         static constexpr std::size_t taps = 64, phases = 256;
         static constexpr unsigned filterDelay = taps / 2;
+        // One output frame: its filter phase and the input frames under the filter, newest first.
+        struct Job {
+            const float* weights;
+            const float* window;
+        };
+
+        void convert(std::span<const float> input);
+
         std::vector<std::array<float, taps>> coefficients;
-        std::array<Frame, taps> history{};
-        std::size_t head = 0;
+        // The latest input frames, newest first. They are written downwards from the end, and
+        // the frames still under the filter move back there when the start is reached.
+        std::vector<float> line;
+        std::size_t newest = 0, lineFrames = 0, maximumInput = 1, channels = 1;
+        std::vector<Job> jobs;
+        std::vector<float> results;
         double inputRate = 0, outputRate = 0, phase = 0;
         bool bypass = true;
     };
@@ -77,6 +74,7 @@ private:
     std::uint64_t hostFrame = 0, nativeFrame = 0;
     std::optional<std::uint64_t> bufferedStart;
     StreamingBoard::RenderBuffers block;
+    std::vector<float> hostInput, nativeOutput; // One block on its way into and out of the converters.
     std::vector<Frame> hostOutput;
     std::deque<TimedControlEvent> queuedControls;
     std::deque<TimedControlEvent> queuedPanel;
