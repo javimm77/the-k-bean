@@ -48,6 +48,69 @@ constexpr int advancedHeight = 150;
 constexpr int hardwareHeight = 210, hardwareFooterHeight = 78;
 using AdvancedControl = PluginProcessor::AdvancedControl;
 
+// A timer tick can see a snapshot from before the last wheel event. Keep
+// accumulating from the displayed value until the board catches up. Bound
+// the wait for rejected edits, paused hosts and external changes.
+struct WheelTarget {
+    void start() { until = juce::Time::getMillisecondCounterHiRes() + 250; }
+    bool waiting(bool reached) {
+        if (reached)
+            until = 0;
+        return until != 0 && until > juce::Time::getMillisecondCounterHiRes();
+    }
+    double until = 0;
+};
+
+class PanelKnob final : public juce::Slider {
+public:
+    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override {
+        const juce::ScopedValueSetter edit(wheeling, true);
+        juce::Slider::mouseWheelMove(event, wheel);
+    }
+
+    double snapValue(double value, DragMode mode) override {
+        // A Visual boost reads back as either zero or ten. A fractional wheel
+        // step would always snap back before reaching the midpoint.
+        if (wheeling && boost && value != getValue())
+            return value > getValue() ? getMaximum() : getMinimum();
+        return juce::Slider::snapValue(value, mode);
+    }
+
+    bool boost = false;
+    unsigned sample() const { return static_cast<unsigned>(std::lround(102.3 * getValue())); }
+    bool wheeling = false;
+    WheelTarget target;
+};
+
+class ModelBox final : public juce::ComboBox {
+public:
+    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override {
+        if (!isEnabled() || isPopupActive() || event.mods.isAnyMouseButtonDown())
+            return;
+        const auto delta = (wheel.isReversed ? -1 : 1) * wheel.deltaY;
+        if (!delta)
+            return;
+        if (wheel.isSmooth) {
+            if (delta * remainder < 0)
+                remainder = 0;
+            remainder += delta;
+            if (std::abs(remainder) < 0.2f)
+                return;
+        }
+        remainder = 0;
+        // List order differs from firmware IDs, particularly for Effects and Tap.
+        const auto index = getSelectedItemIndex() + (delta < 0 ? 1 : -1);
+        if (juce::isPositiveAndBelow(index, getNumItems())) {
+            target.start();
+            setSelectedItemIndex(index, juce::sendNotificationSync);
+        }
+    }
+
+    WheelTarget target;
+private:
+    float remainder = 0;
+};
+
 class SelectorDial final : public juce::Slider {
 public:
     SelectorDial() {
@@ -71,9 +134,12 @@ public:
         if (delta == 0.0f || event.eventTime == lastWheelTime)
             return;
         lastWheelTime = event.eventTime;
+        target.start();
         const ScopedDragNotification drag(*this);
         step((delta > 0) != wheel.isReversed ? 1 : -1);
     }
+
+    WheelTarget target;
 
     bool keyPressed(const juce::KeyPress& key) override {
         if (!isEnabled() || key.getModifiers().isAnyModifierKeyDown())
@@ -526,11 +592,12 @@ public:
 private:
     struct Pot {
         juce::Label label, active;
-        juce::Slider slider;
+        PanelKnob slider;
         bool dragging = false;
     };
+    template<class Control = juce::ComboBox>
     struct Menu {
-        juce::ComboBox control;
+        Control control;
         int handledItem = 0;
 
         bool canRefresh() const {
@@ -544,7 +611,7 @@ private:
         }
     };
 
-    struct Selector : Menu {
+    struct Selector : Menu<ModelBox> {
         juce::Label label, active;
     };
 
@@ -945,7 +1012,9 @@ private:
         pot.slider.onDragStart = [&pot] { pot.dragging = true; };
         pot.slider.onDragEnd = [&pot] { pot.dragging = false; };
         pot.slider.onValueChange = [this, &pot, index] {
-            processor.postPanel(ControlEventKind::PanelAdc, index, static_cast<unsigned>(std::lround(102.3 * pot.slider.getValue())));
+            const auto kind = pot.slider.wheeling ? ControlEventKind::PanelWheel : ControlEventKind::PanelAdc;
+            if (processor.postPanel(kind, index, pot.slider.sample()) && pot.slider.wheeling)
+                pot.slider.target.start();
         };
     }
 
@@ -1059,6 +1128,7 @@ private:
         if (view && effectsMenuTap != tap && effects.canRefresh()) {
             effects.control.clear(juce::dontSendNotification);
             effects.handledItem = 0;
+            effects.control.target = {};
             for (unsigned detent = 0; detent < 16; ++detent) {
                 const auto model = tap ? (detent + 15) % 16 : view->layout.effects[detent];
                 effects.control.addItem(tap ? cabinetNames[model] : effectNames[model], model + (tap ? 17 : 1));
@@ -1081,8 +1151,9 @@ private:
             const auto& state = view->state;
             const auto& layout = view->layout;
             auto update = [&selector, visualMode](const auto& modelNames, unsigned active, unsigned shown, int firstItem) {
-                if (selector.canRefresh())
-                    selector.showItem(shown < modelNames.size() ? firstItem + shown : 0);
+                const int item = shown < modelNames.size() ? firstItem + shown : 0;
+                if (selector.canRefresh() && !selector.control.target.waiting(item == selector.handledItem))
+                    selector.showItem(item);
                 selector.active.setText(!visualMode && active < modelNames.size() ? "Active " + juce::String(modelNames[active]) : juce::String{},
                                         juce::dontSendNotification);
             };
@@ -1153,7 +1224,8 @@ private:
                         detent = static_cast<int>(effect);
                 }
             }
-            dial.setValue(detent, juce::dontSendNotification);
+            if (!dial.target.waiting(dial.getValue() == detent))
+                dial.setValue(detent, juce::dontSendNotification);
         }
     }
 
@@ -1164,6 +1236,16 @@ private:
         const auto isVisual = processor.visualPanel();
         if (enabled != oldView)
             effectsMenuTap.reset();
+        const auto program = processor.getCurrentProgram();
+        if (!enabled || program != lastProgram) {
+            for (auto& pot : pots)
+                pot.slider.target = {};
+            for (auto& selector : selectors)
+                selector.control.target = {};
+            for (auto& dial : selectorDials)
+                dial.target = {};
+            lastProgram = program;
+        }
         const auto tap = (view && view->state.tap) || ((mouseButtons | keyButtons) & tapMask);
         sendButtons();
         refreshFirmware();
@@ -1190,8 +1272,10 @@ private:
             const auto active = 10.0 * (tap ? state.tapTone[i] : state.tone[i]) / 255.0;
             const bool period = tap && i == 6;
             const bool toggle = tap && (i == 0 || i == 3 || i == 4);
+            pot.slider.boost = isVisual && toggle;
             const auto* editor = dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent());
-            if (!pot.dragging && !pot.slider.isMouseButtonDown(true) && !(editor && pot.slider.isParentOf(editor)))
+            if (!pot.dragging && !pot.slider.isMouseButtonDown(true) && !(editor && pot.slider.isParentOf(editor)) &&
+                !pot.slider.target.waiting(state.adc[i] == pot.slider.sample()))
                 pot.slider.setValue(isVisual && !period ? active : 10.0 * state.adc[i] / 1023, juce::dontSendNotification);
             const auto value = period ? juce::String(state.tempoMs) + " ms" : toggle ? (active > 0 ? "On" : "Off") : juce::String(active, 2);
             pot.active.setText(isVisual ? (period ? value : juce::String{}) : "Active " + value, juce::dontSendNotification);
@@ -1234,13 +1318,14 @@ private:
     juce::Label reverbTypeLabel;
     juce::ComboBox reverbType;
     juce::TextButton dspBuffer;
-    Menu engineMenu, processingMenu;
+    Menu<> engineMenu, processingMenu;
     juce::Label engineLabel, processingLabel;
     std::array<juce::Label, 3> advancedLabels;
     std::array<juce::Slider, 3> advancedValues;
     std::array<juce::TextButton, 3> startupButtons{
         juce::TextButton{"Cabinet Tuning"}, juce::TextButton{"Service Tests"}, juce::TextButton{"Factory Reset..."}
     };
+    int lastProgram = -1;
     std::array<Pot, 7> pots;
     std::array<Selector, 3> selectors;
     std::array<SelectorDial, 2> selectorDials;

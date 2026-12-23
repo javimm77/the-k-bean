@@ -929,6 +929,7 @@ void HeadlessArm::queueControl(TimedControlEvent event) {
                        (event.kind == EffectTweak && event.number <= 3 && event.value <= 255) ||
                        (event.kind == AudioRouting && !event.number && event.value <= 15) ||
                        (event.kind == PanelAdc && event.number < panelAdc.size() && event.value <= 1023) ||
+                       (event.kind == PanelWheel && event.number < 7 && event.value <= 1023) ||
                        (event.kind == PanelDigital && !event.number && event.value <= panelDigitalMask) ||
                        (event.kind == PanelDigitalBit && event.number < 12 && event.value <= 1) ||
                        (event.kind == PanelSelector && event.number < panelSelectors.size() && event.value < 16) ||
@@ -996,6 +997,9 @@ std::optional<ControlDispatch> HeadlessArm::dispatchControl(std::uint64_t pollBe
     case PanelPoll:
         nextPanelPoll += panelPeriod;
         pollPanel();
+        break;
+    case PanelWheel:
+        selectPanelPot(event.number, event.value);
         break;
     case PanelAdc:
         panelAdc[event.number] = event.value;

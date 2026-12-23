@@ -231,21 +231,41 @@ void HeadlessArm::restoreProjectPanel(const ProjectState& state) {
     store(settingsCountdown, 1000, 4);
     seedDigitalReadings();
     // Session restore preserves exact positions without replaying cold acquisition.
-    for (unsigned channel = 0; channel < panelAdc.size(); ++channel) {
-        const auto record = adcRecords + channel * 0x2c;
-        const unsigned sample = panelAdc[channel];
-        const auto remaining = 1023 - sample;
-        const auto up = remaining < 4 ? remaining / 2 : 4;
-        const auto down = sample < 8 ? sample / 2 : 8;
-        store(record, sample / 4, 1);
-        store(record + 2, sample, 2);
-        store(record + 4, sample, 2);
-        store(record + 6, 16 * sample, 2);
-        store(record + 8, sample + up, 2);
-        store(record + 10, sample - down, 2);
-        for (unsigned index = 0; index < 16; ++index)
-            store(record + 12 + 2 * index, sample, 2);
-    }
+    for (unsigned channel = 0; channel < panelAdc.size(); ++channel)
+        seedPanelAdc(channel);
+}
+
+void HeadlessArm::seedPanelAdc(unsigned channel) {
+    const auto record = adcRecords + channel * 0x2c;
+    const unsigned sample = panelAdc[channel];
+    const auto remaining = 1023 - sample;
+    const auto up = remaining < 4 ? remaining / 2 : 4;
+    const auto down = sample < 8 ? sample / 2 : 8;
+    store(record, sample / 4, 1);
+    store(record + 2, sample, 2);
+    store(record + 4, sample, 2);
+    store(record + 6, 16 * sample, 2);
+    store(record + 8, sample + up, 2);
+    store(record + 10, sample - down, 2);
+    for (unsigned index = 0; index < 16; ++index)
+        store(record + 12 + 2 * index, sample, 2);
+}
+
+void HeadlessArm::selectPanelPot(unsigned channel, unsigned sample) {
+    panelAdc[channel] = sample;
+    // Leave special modes on the normal scanner and its own input handlers.
+    if (!normalAppReady() || serviceActive() || tunerActive() || cabinetTuningActive() ||
+        midiMenuActive() || load(saveMode, 1) || load(defaultsMenu, 1))
+        return;
+
+    // Like a menu detent, a wheel edit is already settled. Prime the same
+    // descriptor as a picked-up physical knob so even one small step counts.
+    // The scanner must not replay old samples after a Tap release.
+    constexpr std::array descriptors{3u, 1u, 5u, 7u, 2u, 6u, 8u}; // ADC order in the 0x8001d180 table.
+    seedPanelAdc(channel);
+    store(activePot, 0x8001d180 + 16 * descriptors[channel], 4);
+    store(potTimer, 200, 4);
+    dispatchPanelPosition(adcIds[channel], sample / 4);
 }
 
 void HeadlessArm::seedDigitalReadings() {

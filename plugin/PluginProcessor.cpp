@@ -291,6 +291,7 @@ std::optional<PluginProcessor::PanelView> PluginProcessor::panelView() {
 bool PluginProcessor::postPanel(ControlEventKind kind, std::uint8_t number, std::uint16_t value) {
     using enum ControlEventKind;
     const auto valid = (kind == PanelAdc && number < 8 && value <= 1023) ||
+                       (kind == PanelWheel && number < 7 && value <= 1023) ||
                        (kind == PanelSelector && number < 2 && value < 16) ||
                        (kind == PanelMenuDetent && number < 4 && value < 16) ||
                        (kind == PanelDigitalBit && number < 12 && value <= 1);

@@ -329,7 +329,8 @@ void AudioBridge::queuePanel(std::span<const TimedControlEvent> events) {
             event.arrival = std::max(event.arrival, panelMotionAfter);
         }
         const auto place = std::ranges::upper_bound(queuedPanel, event.arrival, {}, &TimedControlEvent::arrival);
-        if (event.kind == ControlEventKind::PanelAdc && place != queuedPanel.begin()) {
+        if ((event.kind == ControlEventKind::PanelAdc || event.kind == ControlEventKind::PanelWheel) &&
+            place != queuedPanel.begin()) {
             auto& previous = *std::prev(place);
             if (previous.kind == event.kind && previous.number == event.number && previous.arrival == event.arrival) {
                 previous.value = event.value;
