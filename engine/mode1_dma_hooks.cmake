@@ -24,7 +24,7 @@ string(REPLACE "${read_entry}" "${read_entry}
         }" peripherals_code "${peripherals_code}")
 string(REPLACE "${write_entry}" "${write_entry}
         if (_addr == XIO_DCR0 || _addr == XIO_DCR5 || _addr == XIO_DDR5 ||
-            _addr == M_AAR0 || _addr == M_AAR1 || _addr == XIO_BCR) {
+            _addr == M_AAR0 || _addr == M_AAR1 || _addr == XIO_BCR || _addr == XIO_IPRP) {
             if (auto* model = pod::Mode1Dma::forDevice(*this))
                 if (model->write(_addr, _val))
                     return;

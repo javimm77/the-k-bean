@@ -65,3 +65,21 @@ endif()
 if(APPLE)
     set_property(TARGET dsp56kEmu PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # A shared object exports every function that is not hidden, and an exported function can be
+    # replaced when the object is loaded. GCC therefore neither inlines the engine's functions
+    # nor calls them directly, and a host that loads another plugin built on the same emulator
+    # could mix the two. Nothing outside the plugin calls these functions. Hide them, as JUCE
+    # hides the plugin's own.
+    set_target_properties(asmjit dsp56kBase dsp56kEmu pod_mode1_board pod_headless_board pod_plugin_engine
+        PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    # The emulated DSP runs through many small functions of the emulator and the board. Optimized
+    # together they inline. pod_plugin_engine stays out: with it the DSP reimplementation ran
+    # 2% more instructions (GCC 15).
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT thekbean_linux_lto LANGUAGES CXX)
+    if(thekbean_linux_lto)
+        set_property(TARGET dsp56kEmu pod_mode1_board pod_headless_board
+            PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    endif()
+endif()

@@ -1,4 +1,5 @@
 #include "mode1_dma.h"
+#include "timeline_interrupts.h"
 
 #include "dsp56kEmu/aar.h"
 #include "dsp56kEmu/dsp.h"
@@ -25,32 +26,27 @@ constexpr unsigned dtdPipelineClocks = 3;
 }
 }
 
-thread_local Mode1Dma* Mode1Dma::firstEnabled = nullptr;
-
 Mode1Dma::Mode1Dma(Peripherals56362& device, bool profileTransfers, Dma5Mode dma5Mode, bool traceClearRequests)
     : peripherals(device), profileTransfers(profileTransfers), dma5Mode(dma5Mode),
       traceClearRequests(traceClearRequests) {}
 
 Mode1Dma::~Mode1Dma() {
-    if (!registered)
-        return;
-    auto** link = &firstEnabled;
-    while (*link && *link != this)
-        link = &(*link)->nextEnabled;
-    if (*link)
-        *link = nextEnabled;
+    if (owner)
+        owner->dma = nullptr;
 }
 
 void Mode1Dma::enable() {
     const auto& dma = peripherals.getDMA();
-    if (forDevice(peripherals) || (dma.getDSTR() & (1 << Dma::Dact)))
+    auto* debugger = TimelineDebugger::of(peripherals.getDSP().getDebugger());
+    if (!debugger)
+        fail("enable requires the DSP's timeline debugger");
+    if (debugger->dma || (dma.getDSTR() & (1 << Dma::Dact)))
         fail("enable requires an idle DMA engine");
     controls[0] = dma.getDCR(0);
     controls[5] = dma.getDCR(5);
     cycleOrigin = peripherals.getDSP().getCycles();
-    nextEnabled = firstEnabled;
-    firstEnabled = this;
-    registered = true;
+    debugger->dma = this;
+    owner = debugger;
 }
 
 void Mode1Dma::afterBoardReset() {
@@ -64,21 +60,10 @@ void Mode1Dma::afterBoardReset() {
 }
 
 Mode1Dma* Mode1Dma::forDevice(const Peripherals56362& device) {
-    auto** link = &firstEnabled;
-    while (auto* model = *link) {
-        if (&model->peripherals == &device) {
-            // Most accesses target the board that handled the previous read.
-            // Timeline contexts can interleave on the same owning thread.
-            if (link != &firstEnabled) {
-                *link = model->nextEnabled;
-                model->nextEnabled = firstEnabled;
-                firstEnabled = model;
-            }
-            return model;
-        }
-        link = &model->nextEnabled;
-    }
-    return nullptr;
+    if (!device.hasDSP())
+        return nullptr;
+    auto* debugger = device.getDSP().getDebugger();
+    return debugger ? TimelineDebugger::of(debugger)->dma : nullptr;
 }
 
 uint64_t Mode1Dma::nextMemoryTransition() const {
@@ -145,6 +130,8 @@ bool Mode1Dma::write(TWord address, TWord value) {
     if (address != XIO_DCR0 && address != XIO_DCR5) {
         if (address == M_AAR0 || address == M_AAR1 || address == XIO_BCR) {
             sramPacked.reset();
+        } else if (address == XIO_IPRP) {
+            priorityWrite = true;
         } else if (address == XIO_DDR5) {
             if (batchingClear())
                 advance();

@@ -82,7 +82,10 @@ void Mode1Timeline::run(ReadEvent inputEvent, Respond outputReply, bool coldStar
         loopBlock = [this](Word loopLast) { return tryJit(loopLast); };
     readEvent = std::move(inputEvent);
     respond = std::move(outputReply);
-    const TimelineHooks hooks(dsp, [this](TWord vector) { queueInterrupt(vector); }, std::move(loopBlock),
+    auto* debugger = TimelineDebugger::of(dsp.getDebugger());
+    if (!debugger)
+        fail("the timeline requires the DSP's timeline debugger", dsp.getPC().var);
+    const TimelineHooks hooks(*debugger, [this](TWord vector) { queueInterrupt(vector); }, std::move(loopBlock),
                               loopMask.data(), loopMask.size());
     boundary(idlePc);
     if (spiActive)
@@ -142,6 +145,7 @@ Mode1Timeline::Word Mode1Timeline::tryJit(std::optional<Word> loopLast) {
         tryOutcomes[0] += stats;
         return 0;
     }
+    watchHeldRequest();
     const auto pc = dsp.getPC().var;
     // An interpreted DO needs to observe the fetch of its last instruction.
     const auto cycles = recompiler->cyclesAt(pc, loopLast);
@@ -237,6 +241,13 @@ Mode1Timeline::Word Mode1Timeline::skipWaitPolls(Word pc, uint64_t cyclesUntilDe
     return polls;
 }
 
+// Called before every instruction and span. The mask bits are in MR, outside the lazily
+// evaluated condition codes, and spans change neither them nor the priorities.
+void Mode1Timeline::watchHeldRequest() {
+    if (held && ((dsp.regs().sr.var & interruptMask) != heldMask || dma.prioritiesWritten()))
+        checkAt = 0;
+}
+
 void Mode1Timeline::boundary(Word pc) {
     if (profileExecution)
         ++boundaryCalls;
@@ -274,8 +285,18 @@ void Mode1Timeline::boundary(Word pc) {
         } else {
             if (closed && isShiWait(pc))
                 fail("timeline ended in an incomplete SHI transaction", pc);
-            if (recompiler)
-                checkAt = next && !codec && !receiveRequested ? std::min(next->due, dma.nextTransition()) : 0;
+            if (recompiler) {
+                // A request that the mask has just held back stays held until an instruction changes
+                // the mask or the priorities, or until the next event. watchHeldRequest() looks for
+                // the first two before every instruction, so the checkpoint can stand meanwhile.
+                const bool requested = codec || receiveRequested;
+                held = requested && !booting();
+                if (held) {
+                    heldMask = dsp.regs().sr.var & interruptMask;
+                    dma.clearPrioritiesWritten();
+                }
+                checkAt = next && (!requested || held) ? std::min(next->due, dma.nextTransition()) : 0;
+            }
             return;
         }
     }
@@ -401,6 +422,8 @@ void Mode1Timeline::completeWord(Word value, uint64_t due, Word pc, uint64_t cyc
 }
 
 void Mode1Timeline::queueInterrupt(Word vector) {
+    if (held)
+        checkAt = 0; // Arbitrate the new request at the next instruction, as with no checkpoint.
     if (vector == Vba_SHI_Receive_FIFO_Not_Empty) {
         receiveRequested = true;
     } else if (codec && !codec->vector && vector >= Vba_ESAI_Receive_Data &&
@@ -461,7 +484,9 @@ void Mode1Timeline::handle(Word vector, Word resume, unsigned priority, uint64_t
         fail("expected a long interrupt vector", vector);
     dsp.writeReg(Reg_SR, TReg24((dsp.getSR().toWord() & ~interruptMask) | (priority << maskShift)));
     do {
-        if (!jit || !tryJit())
+        // Only the marked PCs give tryJit anything to do. The statistics count every attempt.
+        const auto pc = dsp.getPC().var;
+        if (!jit || !(stats || (pc < loopMask.size() && loopMask[pc])) || !tryJit())
             dsp.execInterpreter();
     } while (dsp.getPC().var != resume);
     if (regs.sc.var != stack || regs.la.var != la || regs.lc.var != lc || dsp.getSR().toWord() != before)
@@ -485,6 +510,7 @@ void Mode1Timeline::onExec(Word pc) {
             writeJitStats();
         }
     }
+    watchHeldRequest();
     if (!checkAt || dma.pendingLaunch() || dma.cycleAt(dsp.getCycles()) >= checkAt)
         boundary(pc);
     if (trace && idlePc == idle && pc == 0x72) {

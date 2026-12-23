@@ -48,10 +48,15 @@ private:
     };
 
     std::uint64_t dspInstructions() const;
+    void selectMode();
 
     dsp56k::DSP& dsp;
     std::array<Block, 0x494> blocks{};
     std::uint64_t firstInstruction, executions = 0, instructions = 0;
+    // What the generated code that the DSP now holds was selected for; see selectMode().
+    const void* modeEntries = nullptr;
+    std::array<Word, 8> modeModifiers{};
+    Word modeStatus = 0;
 };
 
 } // namespace pod

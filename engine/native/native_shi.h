@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fixed_point.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -96,8 +98,10 @@ struct SpiWord {
 template<class Service, bool trace = true>
 class CabinetPort {
 public:
-    CabinetPort(Service service, std::span<std::uint32_t> x, std::uint64_t firstSlot = 1600)
-        : clock(service, firstSlot), x(x) {}
+    // `decoded`, when given, receives the signed value of every word stored in x.
+    CabinetPort(Service service, std::span<std::uint32_t> x, std::uint64_t firstSlot = 1600,
+                std::span<Sample> decoded = {})
+        : clock(service, firstSlot), x(x), decoded(decoded) {}
 
     void advance(std::uint64_t cycle) {
         if (phase == Phase::command)
@@ -145,7 +149,7 @@ private:
         if (phase == Phase::command) {
             check(data == 1 || data == 4 || data == 8, "Unexpected cabinet SHI command");
             command = data;
-            x[8] = command; // P:$51 stores HRX before the command bit tests.
+            store(8, command); // P:$51 stores HRX before the command bit tests.
             remaining = 1;
             htxCycle = clock.start(due, command);
             phase = command == 4 ? Phase::count : Phase::address;
@@ -185,7 +189,7 @@ private:
             }
             if constexpr (trace)
                 accesses.push_back({due, received, address, data, command == 4 ? 0x88u : 0x65u});
-            x[address++] = data;
+            store(address++, data);
             clock.execute({2});
             htxCycle = clock.now(); // P:$66 or $89
             clock.execute({3});
@@ -206,8 +210,15 @@ private:
         }
     }
 
+    void store(std::uint32_t at, std::uint32_t value) {
+        x[at] = value;
+        if (!decoded.empty())
+            decoded[at] = s24(value);
+    }
+
     ShiClock<Service> clock;
     std::span<std::uint32_t> x;
+    std::span<Sample> decoded;
     Phase phase = Phase::command;
     std::uint32_t command = 0, remaining = 0, address = 0;
     std::uint64_t htxCycle = 0;

@@ -35,9 +35,29 @@ public:
     StreamingContext(StreamingDsp& dsp, std::span<const std::uint8_t> image)
         : dsp(dsp), image(image) {}
 
+    // The board sends the codec slots between two controller events as one run. A slot with no
+    // SPI word to retire first needs none of the general handling below.
     void send(std::span<const Timeline::Event> events, std::span<Timeline::Reply> replies) {
-        for (std::size_t i = 0; i < events.size(); ++i)
-            replies[i] = send(events[i]);
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            const auto& event = events[i];
+            auto& reply = replies[i];
+            if (event.operation != Timeline::Operation::slot || pending) {
+                reply = send(event);
+                continue;
+            }
+            const bool carriesInput = event.due % 3200 != 0;
+            if (carriesInput) {
+                input = event.input;
+                lastInput = event.due;
+            }
+            if (port)
+                port->advance(event.due);
+            // Written field by field, in place: copying a whole reply out of a temporary reads
+            // across the two words that were just stored and has to wait for both.
+            reply.pcm = carriesInput ? Timeline::Stereo{} : output;
+            reply.value = !carriesInput && event.data && dsp.model.parameters[0x12e] >= 0x79999a;
+            reply.hasPcm = !carriesInput;
+        }
     }
 
     Timeline::Reply send(Timeline::Event event) {
@@ -112,8 +132,9 @@ private:
                    (image[offset] << 16 | image[offset + 1] << 8 | image[offset + 2]), "Expected Mode 1 image");
         if (++uploaded == total) {
             initializeMode1(dsp.model.parameters, dsp.model.history);
+            dsp.model.decodeCoefficients();
             const auto first = ((event.due + 1955 + 1599) / 3200) * 3200 + 1600;
-            port.emplace(Service{*this}, dsp.model.parameters, first);
+            port.emplace(Service{*this}, dsp.model.parameters, first, dsp.model.coefficients);
             dsp.uploaded = true;
         }
     }
@@ -124,7 +145,8 @@ private:
         shi::check(due == lastInput, "Native ESAI service before host input");
         dma.start = start;
         auto& model = dsp.model;
-        const auto frame = model.render(s24(input[0]), s24(model.parameters[1]), true, &dma);
+        // The port and the start-up above are all that store into X memory besides the program.
+        const auto frame = model.renderDecoded(s24(input[0]), s24(model.parameters[1]), true, &dma);
         // Keep the actual second codec word from the host converter for the next pair.
         model.parameters[1] = input[1];
         output = {frame.codec.captured[0] & wordMask, frame.codec.captured[1] & wordMask};
