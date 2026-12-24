@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TheKBean VERSION 2.0.1 LANGUAGES C CXX)
+project(TheKBean VERSION 2.2.0 LANGUAGES C CXX)
 
 if(APPLE)
     if(NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
