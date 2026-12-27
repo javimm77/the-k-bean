@@ -10,11 +10,11 @@ Choose between two DSP engines in **Settings → Audio**. New instances use the 
 
 **Compact**
 
-![Compact view with edited preset 2D and firmware 2.54 loaded](assets/the-k-bean-compact.png)
+![Compact view with Advanced open](assets/the-k-bean-compact.png)
 
 **Hardware**
 
-![Hardware view with the same edited preset 2D and firmware 2.54 loaded](assets/the-k-bean-hardware.png)
+![Hardware view with Advanced open](assets/the-k-bean-hardware.png)
 
 ## How it works
 

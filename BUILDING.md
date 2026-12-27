@@ -2,7 +2,7 @@
 
 The source builds a Release VST3 bundle and standalone app on Linux and Windows x86-64. The experimental Apple Silicon port builds VST3, Audio Unit and standalone formats. The first CMake configure downloads pinned JUCE and DSP56300 source revisions and the AsmJit submodule. JUCE supplies the VST3 SDK and the zlib implementation used by the firmware loader. All formats need the firmware at runtime.
 
-Both DSP engines are built into every format. Choose one in **Advanced** at runtime. The 2.0 source archive with dependencies already contains `build/deps/`. To build offline, skip the download steps and use the disconnected CMake commands under [Manual dependency setup](#manual-dependency-setup).
+Both DSP engines are built into every format. Choose one in **Settings → Audio** at runtime. The source archive with dependencies already contains `build/deps/`. To build offline, skip the download steps and use the disconnected CMake commands under [Manual dependency setup](#manual-dependency-setup).
 
 ## GitHub Actions
 

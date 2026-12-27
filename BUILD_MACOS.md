@@ -28,7 +28,7 @@ Copy the complete bundle for the format your DAW uses. The builds are in these d
 | `The K-Bean.vst3` | `VST3/` | `~/Library/Audio/Plug-Ins/VST3/` |
 | `The K-Bean.component` | `AU/` | `~/Library/Audio/Plug-Ins/Components/` |
 
-Rescan the plug-ins in your DAW and select your local firmware 2.54 MPF using **Locate firmware…**. Preview downloads use an ad-hoc signature. Gatekeeper can block downloaded bundles pending Developer ID signing and notarization. Building locally is another way to try the port. [Apple's distribution documentation](https://developer.apple.com/macos/distribution/).
+Rescan the plug-ins in your DAW and select your local firmware 2.54 MPF using **Load firmware… → Locate firmware…**. Preview downloads use an ad-hoc signature. Gatekeeper can block downloaded bundles pending Developer ID signing and notarization. Building locally is another way to try the port. [Apple's distribution documentation](https://developer.apple.com/macos/distribution/).
 
 ## Run the standalone app
 
