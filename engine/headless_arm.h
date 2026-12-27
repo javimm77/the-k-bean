@@ -29,6 +29,7 @@ enum class ControlEventKind : std::uint8_t {
     PanelPoll = 0x16, PanelAdc = 0x20, PanelDigital = 0x21, PanelSelector = 0x22, PanelDigitalBit = 0x23,
     // Number encodes the hardware selector in bit 0 and its Tap bank in bit 1.
     PanelMenuDetent = 0x24,
+    PanelTapPot = 0x26, // Explicit secondary parameter without a tempo button event.
     PanelWheel = 0x25, // Explicit ten-bit pot position from the editor.
     EffectTweak = 0x54, AudioRouting = 0x61, Power = 0x62, ControlChange = 0xb0, ProgramChange = 0xc0, SystemExclusive = 0xf0
 };
@@ -373,7 +374,7 @@ private:
     void panelAudioRouting(unsigned mask);
     void pollPanel();
     void seedPanelAdc(unsigned channel);
-    void selectPanelPot(unsigned channel, unsigned sample);
+    void selectPanelPot(unsigned channel, unsigned sample, bool forceTap);
     void selectPanelDetent(unsigned selector, unsigned raw, bool tap);
     void dispatchPanelPosition(unsigned id, unsigned position, std::optional<bool> tapOverride = {});
     void restoreProjectPanel(const ProjectState& state);

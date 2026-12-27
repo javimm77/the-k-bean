@@ -66,6 +66,14 @@ public:
     bool postAdvanced(AdvancedControl control, std::uint8_t value);
     bool visualPanel() const { return visual.load(std::memory_order_relaxed); }
     void setVisualPanel(bool enabled) { visual.store(enabled, std::memory_order_relaxed); }
+    struct InterfaceSettings {
+        bool blinkCompact = true, blinkHardware = true;
+        int wheel = 35, fine = 5; // Hundredths of one displayed unit.
+        bool operator==(const InterfaceSettings&) const = default;
+    };
+    static InterfaceSettings interfaceSettings();
+    static bool saveInterfaceSettings(const InterfaceSettings&);
+    double preparedRate() const { return hostRate.load(std::memory_order_relaxed); }
     static bool prefersHardwarePanel();
     static void rememberHardwarePanel(bool enabled);
     bool bufferedAudio() const { return buffered.load(std::memory_order_relaxed); }
@@ -111,6 +119,7 @@ private:
     juce::SpinLock panelViewLock;
     std::optional<PanelView> currentPanel;
     std::atomic<std::int64_t> clipUntilMs{0}, midiUntilMs{0};
+    std::atomic<double> hostRate{0};
     AudioBridge bridge;
     bool resetBridge = false, switchingEngine = false;
     std::atomic<bool> audioError{false};

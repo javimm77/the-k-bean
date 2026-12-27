@@ -2,9 +2,11 @@
 
 The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor. It is available as a VST3 plug-in and a standalone app for Windows and Linux x86-64, with experimental standalone, VST3 and Audio Unit builds for Apple Silicon. It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
-**New in 3.0.0** — Switch between the redesigned Compact and Hardware panels, hold **Shift** while scrolling to fine-tune a knob, or try **Advanced → Oversampling** to reduce amplifier aliasing. Oversampling is off by default, so existing sessions keep their original sound.
+**New in 3.1** — Right-click **Tap** to keep secondary controls available while you edit. Open **Settings** to configure audio, the mouse wheel and the Tap lamp.
 
-Choose between two DSP engines in **Advanced**. New instances use the faster C++ engine. Older projects reopen with the original DSP emulator. Both require your own copy of firmware 2.54. [Download](#download) · [Choose an engine](#choose-a-dsp-engine) · [Build from source](#build-from-source)
+Switch between the redesigned Compact and Hardware panels, hold **Shift** while scrolling to fine-tune a knob, or try **Settings → Audio → Oversampling** to reduce amplifier aliasing. Oversampling is off by default, so existing sessions keep their original sound.
+
+Choose between two DSP engines in **Settings → Audio**. New instances use the faster C++ engine. Older projects reopen with the original DSP emulator. Both require your own copy of firmware 2.54. [Download](#download) · [Choose an engine](#choose-a-dsp-engine) · [Build from source](#build-from-source)
 
 **Compact**
 
@@ -40,14 +42,14 @@ All builds require your local firmware 2.54 MPF. The release page lists checksum
 
 ## Choose a DSP engine
 
-Open **Advanced** in either editor layout. Use **DSP Engine** to choose how this instance runs the POD algorithms.
+Open **Settings → Audio** in either editor layout. Use **DSP Engine** to choose how this instance runs the POD algorithms.
 
 | Engine | When to use it |
 | --- | --- |
 | **DSP Reimplementation** | The default for new instances and the first standalone launch. Use it for lower CPU load when playing or running multiple tracks. |
 | **Original DSP** | Runs the original DSP program. Projects and standalone settings saved before 2.0 select this engine automatically. |
 
-**Oversampling** is off by default, including when you open older sessions. Turn it on in Advanced to reduce aliasing in the amplifier. DSP Reimplementation processes the drive curve at 750 kHz while effects stay at 31,250 Hz. The difference can be subtle with a guitar. This option uses more CPU and adds about 1.87 ms of latency, which the plug-in reports to your host. That adds 90 samples at 48 kHz or 180 samples at 96 kHz. Original DSP disables the switch and ignores the setting. Switching back restores your choice.
+**Oversampling** is off by default, including when you open older sessions. Turn it on in Settings → Audio to reduce aliasing in the amplifier. DSP Reimplementation processes the drive curve at 750 kHz while effects stay at 31,250 Hz. The difference can be subtle with a guitar. This option uses more CPU and adds about 1.87 ms of latency, which the plug-in reports to your host. That adds 90 samples at 48 kHz or 180 samples at 96 kHz. Original DSP disables the switch and ignores the setting. Switching back restores your choice.
 
 The DAW saves the setting per instance. The standalone app restores it after a normal exit. Change it between takes because switching briefly pauses audio and restarts effect tails. Save a separate copy of the project if you plan to use an earlier build.
 
@@ -87,7 +89,7 @@ Use the `TheKBean_Standalone` target to build the desktop application. On Linux,
 ## Run the standalone app
 
 1. Launch `The K-Bean.exe` on Windows or `The K-Bean.app` on macOS. On Linux, double-click `The K-Bean` or run `./The\ K-Bean` from the extracted directory. On macOS, allow access to the audio input when prompted. The experimental app uses an ad-hoc signature, so Gatekeeper can block the download. [macOS installation guide](BUILD_MACOS.md#run-the-standalone-app).
-2. Click **Locate firmware…** and select your local Moto POD 2.54 MPF. The editor displays **Firmware OK · 2.54** after validation. The app can reuse the firmware location saved by the plug-in on the same computer.
+2. Click **Load firmware… → Locate firmware…** and select your local Moto POD 2.54 MPF. The editor displays **Moto POD 2.54 / Validated** after validation. The app can reuse the firmware location saved by the plug-in on the same computer.
 3. Open **Options → Audio/MIDI Settings**. Select your audio interface and enable the mono channel your guitar is plugged into and both output channels. Windows offers WASAPI and ASIO. Linux uses ALSA and macOS uses CoreAudio. Choose the sample rate and buffer size there, starting at 128 samples if your device supports it. Select MIDI input or output devices in the same dialog.
 4. When you are ready to monitor your guitar, uncheck **Mute audio input**. The app starts with the input muted on first launch to prevent feedback. Close the app normally to save device settings and the current tone. **Options** also lets you save or load a state file.
 
@@ -95,14 +97,17 @@ Use the `TheKBean_Standalone` target to build the desktop application. On Linux,
 
 1. Copy the complete `The K-Bean.vst3` bundle to a VST3 directory your DAW scans. On Windows the standard directory is `C:\Program Files\Common Files\VST3`. On Linux, use `~/.vst3` or the DAW's configured search path. For macOS, see the [VST3 and Audio Unit install paths](BUILD_MACOS.md#install-the-plug-in). Rescan your plug-ins and insert **The K-Bean** on a guitar track.
 2. The original **2.54 firmware** for the FBV-compatible POD 2.0 is available from the official Line 6 website. The expected MPF is 82,150 bytes. Its SHA-256 is `b5b2fd40a79fdc53cdf417617f2afecf0f8f91adb4fdbe4614728d4bc166f0df`. Keep your copy in a stable local directory.
-3. Open the plug-in editor and click **Locate firmware…**. Select the MPF. The editor shows **Firmware OK · 2.54** after validation. The plug-in extracts what it needs in memory and remembers your local path. Use the same button to locate a different copy if you move it. Output stays silent while the firmware is unavailable.
+3. Open the plug-in editor and click **Load firmware… → Locate firmware…**. Select the MPF. The editor shows **Moto POD 2.54 / Validated** after validation. The plug-in extracts what it needs in memory and remembers your local path. Use **Settings → Firmware** to change the file or show its location. Output stays silent while the firmware is unavailable.
 
 ## Play and edit
 
 - Select **Hardware** below the plug-in name to open the curved panel. **Output Level** is the lower-left knob. Hover over a level or tone knob to reveal its editable value. Compact keeps these values visible. Model names appear around the two selector dials, which wrap in both directions as you drag, scroll or use the arrow keys with the dial focused. Hold **Tap** or **F** to show the second amp bank and turn Effects to select a cabinet. Use **Compact** for the separate model menus. The plug-in remembers the layout on this computer and keeps the current sound and edits during the switch. **Real / Visual** controls how the knob positions are displayed in either layout.
 - Feed a dry mono guitar signal to the plug-in. On a stereo track it uses the left input. Set **Input Gain** for the DI level. The **Clip** indicator reports an input-stage peak. **Output Level** applies to both plug-in outputs and goes up to +12 dB. **Channel Volume** belongs to the preset.
 - Use the arrows to select a channel from **1A** to **9D**. **Visual** displays the active controls after a recall. **Real** displays the physical control positions and the active values or model names below them. The separate **Cabinet** menu displays the active cabinet in either view. The **A.I.R.** switch starts in **Direct** on a new instance.
-- Hover over **Amp Models**, **Cabinet** or **Effects** in Compact and scroll to step through the list without opening it. Hold **Tap** over Effects to step through cabinets. In either layout, scroll over a knob for a direct adjustment or drag it to use the original panel response. Hold **Shift** while scrolling for one fine step per wheel event on the seven knobs, Input Gain and Output Level (0.1 dB), or the Advanced sliders (one MIDI value). Model dials and menus keep their normal steps.
+- Hover over **Amp Models**, **Cabinet** or **Effects** in Compact and scroll to step through the list without opening it. Hold **Tap** over Effects to step through cabinets. In either layout, scroll over a knob for a direct adjustment or drag it to use the original panel response. Hold **Shift** while scrolling for finer adjustments.
+- Right-click **Tap** to lock the secondary functions without tapping a new tempo. **Tap Lock** stays lit until you right-click anywhere in the editor or press **Esc**. Left-click as usual to tap a tempo.
+- **Settings → Interface** lets you disable tempo blinking separately for Compact and Hardware. Type a wheel step and a Shift + wheel step or use the − and + buttons. Defaults are 0.35 and 0.05 in displayed units, with at least one available step per event. Model selectors and menus keep their normal increments. These preferences apply across projects on this computer. **Restore interface defaults** leaves your sound unchanged.
+- **Settings → Audio** shows the processing latency reported to the host in samples and milliseconds. This excludes the audio interface. Audio settings are saved with the instance. **About** shows the version, credits, license and project link.
 - With the editor focused, the top row uses **Q W E R** for Next, Manual, MIDI and Save. The bottom row uses **A S D F** for Previous, Tuner, Noise Gate and Tap. Hold **F** or the on-screen Tap button to see secondary knob functions and choose cabinets from the Effects selector.
 - In Tuner, the left arrow means flat, the right arrow means sharp, and both arrows mean the input is within the tuning window. A dash means the tuner has no valid note.
 - Open **Advanced** to adjust Reverb Type, Gate Threshold, Gate Decay and A.I.R. Room. It also offers Cabinet Tuning, Service Tests and Factory Reset. Factory Reset clears the instance's saved presets and settings after confirmation.

@@ -47,6 +47,31 @@ void rememberFirmware(const juce::File& file) {
 
 const juce::String PluginProcessor::getName() const { return JucePlugin_Name; }
 
+PluginProcessor::InterfaceSettings PluginProcessor::interfaceSettings() {
+    std::scoped_lock lock(preferencesGate);
+    const juce::PropertiesFile file(firmwareSettingsFile(), {});
+    InterfaceSettings result;
+    result.blinkCompact = file.getBoolValue("blinkCompact", true);
+    result.blinkHardware = file.getBoolValue("blinkHardware", true);
+    const auto step = [&](const char* key, int fallback) {
+        const auto value = file.getIntValue(key, fallback);
+        return value >= 1 && value <= 1000 ? value : fallback;
+    };
+    result.wheel = step("wheelHundredths", result.wheel);
+    result.fine = step("fineHundredths", result.fine);
+    return result;
+}
+
+bool PluginProcessor::saveInterfaceSettings(const InterfaceSettings& values) {
+    std::scoped_lock lock(preferencesGate);
+    juce::PropertiesFile file(firmwareSettingsFile(), {});
+    file.setValue("blinkCompact", values.blinkCompact);
+    file.setValue("blinkHardware", values.blinkHardware);
+    file.setValue("wheelHundredths", values.wheel);
+    file.setValue("fineHundredths", values.fine);
+    return file.saveIfNeeded();
+}
+
 bool PluginProcessor::prefersHardwarePanel() {
     std::scoped_lock lock(preferencesGate);
     const juce::PropertiesFile settings(firmwareSettingsFile(), {});
@@ -90,6 +115,7 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 void PluginProcessor::prepareToPlay(double rate, int blockSize) {
     const juce::ScopedLock lock(getCallbackLock());
     bridge.discardRender(board.get());
+    hostRate.store(rate, std::memory_order_relaxed);
     bridge.prepare(rate, blockSize, juce::Decibels::decibelsToGain(inputGain->get()),
                    juce::Decibels::decibelsToGain(outputLevel->get(), minOutputLevelDb));
     setLatencySamples(bridge.latencySamples(dspEngine(), oversampling()));
@@ -299,7 +325,7 @@ std::optional<PluginProcessor::PanelView> PluginProcessor::panelView() {
 bool PluginProcessor::postPanel(ControlEventKind kind, std::uint8_t number, std::uint16_t value) {
     using enum ControlEventKind;
     const auto valid = (kind == PanelAdc && number < 8 && value <= 1023) ||
-                       (kind == PanelWheel && number < 7 && value <= 1023) ||
+                       ((kind == PanelWheel || kind == PanelTapPot) && number < 7 && value <= 1023) ||
                        (kind == PanelSelector && number < 2 && value < 16) ||
                        (kind == PanelMenuDetent && number < 4 && value < 16) ||
                        (kind == PanelDigitalBit && number < 12 && value <= 1);

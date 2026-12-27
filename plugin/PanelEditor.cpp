@@ -1,5 +1,6 @@
 #include "KBeanArtwork.h"
 #include "PluginProcessor.h"
+#include "SettingsPanel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,7 +46,7 @@ constexpr unsigned selectorDetents = 16;
 constexpr auto selectorStart = juce::MathConstants<float>::pi;
 constexpr auto selectorStep = juce::MathConstants<float>::twoPi / selectorDetents;
 constexpr unsigned tunerLamp = 1u << 8, flatLamp = 1u << 9, sharpLamp = 1u << 10;
-constexpr int advancedHeight = 150;
+constexpr int advancedHeight = 111;
 constexpr int hardwareHeight = 210, hardwareFooterHeight = 78;
 using AdvancedControl = PluginProcessor::AdvancedControl;
 
@@ -62,7 +63,32 @@ struct WheelTarget {
     double until = 0;
 };
 
-class FineSlider : public juce::Slider {
+// A secondary click belongs to the editor, never to the button underneath.
+template<class Base>
+class PrimaryClick : public Base {
+public:
+    using Base::Base;
+    void mouseDown(const juce::MouseEvent& e) override {
+        ignore = e.mods.isPopupMenu();
+        if (!ignore)
+            Base::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!ignore)
+            Base::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (!ignore)
+            Base::mouseUp(e);
+        ignore = false;
+    }
+private:
+    bool ignore = false;
+};
+
+using PanelButton = PrimaryClick<juce::TextButton>;
+
+class FineSlider : public PrimaryClick<juce::Slider> {
 public:
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override {
         const juce::ScopedValueSetter fine(fineWheel, event.mods.isShiftDown());
@@ -71,17 +97,31 @@ public:
     }
 
     double snapValue(double value, DragMode mode) override {
-        if (fineWheel && value != getValue()) {
-            // Advanced sliders have a continuous display but send 7-bit CC values.
-            const auto step = getInterval() > 0 ? getInterval() : (getMaximum() - getMinimum()) / 127;
-            return getValue() + std::copysign(step, value - getValue());
+        if (wheeling && value != getValue()) {
+            const auto& prefs = preferences->values;
+            const auto requested = (fineWheel ? prefs.fine : prefs.wheel) / 100.0;
+            const auto resolution = getInterval() > 0 ? getInterval() : (getMaximum() - getMinimum()) / 127;
+            // Keep fractional pot positions over successive detents. Otherwise a 0.25
+            // step rounded to six 8-bit positions would drift over a full sweep.
+            const auto direction = value > getValue() ? 1 : -1;
+            if (getValue() != lastSnapped || direction != lastDirection || requested != lastRequest)
+                continuous = getValue();
+            lastRequest = requested;
+            lastDirection = direction;
+            continuous = std::clamp(continuous + direction * std::max(requested, resolution), getMinimum(), getMaximum());
+            lastSnapped = getNormalisableRange().snapToLegalValue(continuous);
+            return lastSnapped;
         }
+        lastDirection = 0;
         return juce::Slider::snapValue(value, mode);
     }
 
     bool wheeling = false;
 private:
+    juce::SharedResourcePointer<InterfacePreferences> preferences;
     bool fineWheel = false;
+    int lastDirection = 0;
+    double continuous = 0, lastSnapped = 0, lastRequest = 0;
 };
 
 class PanelKnob final : public FineSlider {
@@ -128,7 +168,7 @@ private:
     float remainder = 0;
 };
 
-class SelectorDial final : public juce::Slider {
+class SelectorDial final : public PrimaryClick<juce::Slider> {
 public:
     SelectorDial() {
         setSliderStyle(RotaryHorizontalVerticalDrag);
@@ -312,6 +352,21 @@ public:
     }
 
     void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool highlighted, bool down) override {
+        if (button.getComponentID() == "pod-settings") {
+            const float y = button.getHeight() / 2.0f + (down ? 1.0f : 0.0f);
+            g.setColour(juce::Colour(cream));
+            g.drawEllipse(14, y - 5, 10, 10, 2.2f);
+            g.fillEllipse(17.5f, y - 1.5f, 3, 3);
+            for (int i = 0; i < 8; ++i) {
+                const auto angle = i * juce::MathConstants<float>::pi / 4;
+                const juce::Point<float> centre(19, y);
+                g.drawLine({centre.getPointOnCircumference(5, angle), centre.getPointOnCircumference(8, angle)}, 2.6f);
+            }
+            g.setFont(juce::FontOptions(15.0f));
+            g.drawFittedText(button.getButtonText(), button.getLocalBounds().withTrimmedLeft(32).withTrimmedRight(8),
+                             juce::Justification::centred, 1);
+            return;
+        }
         if (!hardware || !button.getComponentID().startsWith("pod-button-"))
             return LookAndFeel_V4::drawButtonText(g, button, highlighted, down);
         g.setColour(juce::Colour(cream).withAlpha(button.isEnabled() ? 1.0f : 0.5f));
@@ -444,7 +499,7 @@ private:
 class PanelEditor final : public juce::AudioProcessorEditor, private juce::Timer, private juce::KeyListener {
 public:
     explicit PanelEditor(PluginProcessor& owner)
-        : AudioProcessorEditor(owner), processor(owner),
+        : AudioProcessorEditor(owner), processor(owner), settings(owner),
           inputAttachment(owner.inputGainParameter(), input),
           outputAttachment(owner.outputLevelParameter(), output) {
         look.setHardware(PluginProcessor::prefersHardwarePanel());
@@ -455,13 +510,21 @@ public:
         addAndMakeVisible(firmwareError);
         firmwareError.setJustificationType(juce::Justification::centredRight);
         firmwareError.setColour(juce::Label::textColourId, juce::Colour(cream));
-        addAndMakeVisible(locate);
-        locate.setComponentID("pod-firmware");
-        locate.onClick = [this] { openFirmwareMenu(); };
+        addAndMakeVisible(settingsButton);
+        settingsButton.setComponentID("pod-settings");
+        settingsButton.onClick = [this] {
+            tapLocked = false;
+            keyButtons = 0;
+            sendButtons();
+            settings.show(processor.firmwareStatus().activeFile == juce::File{} ? SettingsPanel::Firmware : SettingsPanel::Audio);
+            timerCallback();
+        };
+        addMouseListener(&popupListener, true);
         addAndMakeVisible(power);
         power.setComponentID("pod-power");
         power.setTooltip("Hold F for service tests, R for Cabinet Tuning, or Q + A for factory reset while powering on");
         power.onClick = [this] {
+            tapLocked = false;
             const auto enabling = !processor.poweredOn();
             const auto pressed = mouseButtons | keyButtons;
             if (processor.setPower(enabling, pressed))
@@ -511,7 +574,8 @@ public:
             dial.onValueChange = [this, i] {
                 if (view) {
                     const auto detent = static_cast<unsigned>(selectorDials[i].getValue());
-                    processor.postPanel(ControlEventKind::PanelSelector, i, view->layout.rawSelector[i][detent]);
+                    processor.postPanel(tapLocked ? ControlEventKind::PanelMenuDetent : ControlEventKind::PanelSelector,
+                                        i + (tapLocked ? 2 : 0), view->layout.rawSelector[i][detent]);
                 }
             };
             for (unsigned detent = 0; detent < selectorDetents; ++detent) {
@@ -560,6 +624,8 @@ public:
                 processor.postPanel(ControlEventKind::PanelDigitalBit, 1, !(view->state.digital & 2));
         };
         updateAppearanceButton();
+        addChildComponent(settings);
+        buttonControls.back().setTooltip("Hold TAP or F for secondary functions. Right-click TAP to lock. Right-click anywhere or press Escape to release.");
         setResizable(true, true);
         setSize(924, 418 + (look.isHardware() ? hardwareHeight : 0));
         resizePanel(getHeight());
@@ -569,6 +635,7 @@ public:
 
     ~PanelEditor() override {
         stopTimer();
+        removeMouseListener(&popupListener);
         mouseButtons = keyButtons = 0;
         sendButtons();
         setLookAndFeel(nullptr);
@@ -606,6 +673,18 @@ public:
     }
 
     void resized() override {
+        settings.setBounds(getLocalBounds());
+        auto audio = settings.content();
+        auto left = audio.removeFromLeft(audio.getWidth() / 2).withTrimmedRight(10);
+        auto right = audio.withTrimmedLeft(10);
+        engineLabel.setBounds(left.removeFromTop(25));
+        processingLabel.setBounds(right.removeFromTop(25));
+        engineMenu.control.setBounds(left.removeFromTop(34));
+        processingMenu.control.setBounds(right.removeFromTop(34));
+        left.removeFromTop(17);
+        right.removeFromTop(17);
+        oversampling.setBounds(left.removeFromTop(36));
+        dspBuffer.setBounds(right.removeFromTop(36));
         auto bounds = getLocalBounds().reduced(28, 20);
         if (advancedPanel.isVisible())
             layoutAdvanced(bounds.removeFromBottom(advancedHeight));
@@ -619,6 +698,20 @@ public:
     }
 
 private:
+    struct PopupListener : juce::MouseListener {
+        explicit PopupListener(PanelEditor& parent) : editor(parent) {}
+        void mouseDown(const juce::MouseEvent& e) override {
+            if (!e.mods.isPopupMenu())
+                return;
+            auto& tap = editor.buttonControls.back();
+            const auto* target = e.originalComponent;
+            editor.tapLocked = !editor.tapLocked && !editor.settings.isVisible() && editor.view &&
+                               editor.view->state.advancedAvailable && (target == &tap || tap.isParentOf(target));
+            editor.timerCallback();
+        }
+        PanelEditor& editor;
+    };
+
     struct Pot {
         juce::Label label, active;
         PanelKnob slider;
@@ -753,7 +846,7 @@ private:
         air.setBounds(controls.removeFromLeft(111).reduced(4, 4));
         stereo.setBounds(controls.removeFromLeft(96).reduced(4, 4));
         advanced.setBounds(controls.removeFromRight(111).reduced(4, 4));
-        locate.setBounds(controls.removeFromRight(190).reduced(4, 4));
+        settingsButton.setBounds(controls.removeFromRight(190).reduced(4, 4));
         layoutGain(bounds.removeFromLeft(285), input, inputLabel);
         firmwareError.setBounds(bounds.reduced(4, 7));
     }
@@ -763,7 +856,7 @@ private:
         auto brand = header.removeFromLeft(178);
         appearance.setBounds(brand.removeFromBottom(22).removeFromLeft(106));
         auto firmwareArea = header.removeFromRight(164).withTrimmedTop(8);
-        locate.setBounds(firmwareArea.removeFromTop(37).reduced(0, 2));
+        settingsButton.setBounds(firmwareArea.removeFromTop(37).reduced(0, 2));
         firmwareError.setBounds(firmwareArea);
         display.setBounds(header.removeFromLeft(164).reduced(2, 0));
         visual.setBounds(header.removeFromLeft(86).reduced(2, 12));
@@ -903,7 +996,7 @@ private:
         advancedValues.back().setTooltip("A.I.R. Room is audible in Direct mode");
 
         auto& dspEngine = engineMenu.control;
-        advancedPanel.addAndMakeVisible(dspEngine);
+        settings.addAudio(dspEngine);
         dspEngine.setComponentID("pod-dsp-engine");
         dspEngine.setTitle("DSP Engine");
         dspEngine.setTooltip("Switch between takes. Audio pauses briefly and effect tails restart.");
@@ -916,12 +1009,12 @@ private:
                 timerCallback();
             }
         };
-        advancedPanel.addAndMakeVisible(engineLabel);
+        settings.addAudio(engineLabel);
         engineLabel.setText("DSP Engine", juce::dontSendNotification);
-        advancedPanel.addAndMakeVisible(processingLabel);
+        settings.addAudio(processingLabel);
         processingLabel.setText("Audio Processing", juce::dontSendNotification);
         auto& processing = processingMenu.control;
-        advancedPanel.addAndMakeVisible(processing);
+        settings.addAudio(processing);
         processing.setComponentID("pod-audio-processing");
         processing.setTitle("Audio Processing");
         processing.setTooltip("Inline runs on the host audio thread. Worker uses a separate thread. "
@@ -939,7 +1032,7 @@ private:
                 timerCallback();
             }
         };
-        advancedPanel.addAndMakeVisible(oversampling);
+        settings.addAudio(oversampling);
         oversampling.setComponentID("pod-oversampling");
         oversampling.setTitle("Oversampling");
         oversampling.setTooltip("DSP Reimplementation only. Reduces aliasing and adds 1.87 ms of latency. "
@@ -948,7 +1041,7 @@ private:
             processor.setOversampling(!processor.oversampling());
             timerCallback();
         };
-        advancedPanel.addAndMakeVisible(dspBuffer);
+        settings.addAudio(dspBuffer);
         dspBuffer.setComponentID("pod-dsp-buffer");
         dspBuffer.setTitle("DSP Buffer");
         dspBuffer.setTooltip("Trade one additional host audio block of latency for more DSP scheduling time");
@@ -982,17 +1075,9 @@ private:
         advancedPanel.setBounds(bounds);
         auto row = advancedPanel.getLocalBounds().withTrimmedTop(8);
         auto startup = row.removeFromBottom(39).reduced(3, 5);
-        const int width = startup.getWidth() / 5;
+        const int width = startup.getWidth() / 3;
         for (auto& button : startupButtons)
             button.setBounds(startup.removeFromLeft(width).reduced(3, 0));
-        oversampling.setBounds(startup.removeFromLeft(width).reduced(3, 0));
-        dspBuffer.setBounds(startup.reduced(3, 0));
-        auto audio = row.removeFromBottom(39).reduced(6, 5);
-        auto engine = audio.removeFromLeft(audio.getWidth() / 2);
-        engineLabel.setBounds(engine.removeFromLeft(100));
-        engineMenu.control.setBounds(engine.withTrimmedRight(16));
-        processingLabel.setBounds(audio.removeFromLeft(145));
-        processingMenu.control.setBounds(audio);
         const auto column = row.getWidth() / 4;
         auto reverb = row.removeFromLeft(column).reduced(6, 0);
         reverbTypeLabel.setBounds(reverb.removeFromTop(22));
@@ -1005,6 +1090,7 @@ private:
     }
 
     void refreshAdvanced() {
+        settings.refresh();
         const auto buffered = processor.bufferedAudio();
         dspBuffer.setButtonText(buffered ? "DSP Buffer: 1 block" : "DSP Buffer: 0 blocks");
         dspBuffer.setToggleState(buffered, juce::dontSendNotification);
@@ -1037,37 +1123,6 @@ private:
         }
     }
 
-    void chooseFirmware(const juce::File& activeFile) {
-        chooser = std::make_unique<juce::FileChooser>("Locate Moto POD 2.54 firmware", activeFile, "*.mpf");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safe = juce::Component::SafePointer<PanelEditor>(this)](const auto& selection) {
-                if (safe && selection.getResult() != juce::File{}) {
-                    safe->processor.loadFirmware(selection.getResult());
-                    safe->timerCallback();
-                }
-            });
-    }
-
-    void openFirmwareMenu() {
-        const auto info = processor.firmwareStatus();
-        if (info.activeFile == juce::File{}) {
-            chooseFirmware({});
-            return;
-        }
-        juce::PopupMenu menu;
-        menu.addItem(1, "Choose another file...");
-        menu.addItem(2, "Show in folder", info.activeFile.existsAsFile());
-        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(locate),
-            [safe = juce::Component::SafePointer<PanelEditor>(this), file = info.activeFile](int choice) {
-                if (!safe)
-                    return;
-                if (choice == 1)
-                    safe->chooseFirmware(file);
-                else if (choice == 2)
-                    file.revealToUser();
-            });
-    }
-
     void configurePot(Pot& pot, unsigned index) {
         addAndMakeVisible(pot.label);
         pot.label.setJustificationType(juce::Justification::centred);
@@ -1083,7 +1138,7 @@ private:
         pot.slider.onDragStart = [&pot] { pot.dragging = true; };
         pot.slider.onDragEnd = [&pot] { pot.dragging = false; };
         pot.slider.onValueChange = [this, &pot, index] {
-            const auto kind = pot.slider.wheeling ? ControlEventKind::PanelWheel : ControlEventKind::PanelAdc;
+            const auto kind = tapLocked ? ControlEventKind::PanelTapPot : pot.slider.wheeling ? ControlEventKind::PanelWheel : ControlEventKind::PanelAdc;
             if (processor.postPanel(kind, index, pot.slider.sample()) && pot.slider.wheeling)
                 pot.slider.target.start();
         };
@@ -1128,6 +1183,7 @@ private:
     }
 
     void startWithButtons(unsigned mask) {
+        tapLocked = false;
         if (processor.setPower(false, 0)) {
             sentButtons = 0;
             if (processor.setPower(true, mask))
@@ -1137,7 +1193,14 @@ private:
     }
 
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
-        if (!power.isEnabled() || key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
+        if (key == juce::KeyPress::escapeKey && (settings.isVisible() || tapLocked)) {
+            tapLocked = false;
+            if (settings.isVisible())
+                settings.hide();
+            timerCallback();
+            return true;
+        }
+        if (settings.isVisible() || !power.isEnabled() || key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
             return false;
         const auto code = juce::CharacterFunctions::toUpperCase(
             key.getTextCharacter() ? key.getTextCharacter() : static_cast<juce::juce_wchar>(key.getKeyCode()));
@@ -1250,10 +1313,9 @@ private:
             button.setEnabled(hasFirmware);
         power.setButtonText(hasFirmware && processor.poweredOn() ? "Power On" : "Power Off");
         power.setToggleState(hasFirmware && processor.poweredOn(), juce::dontSendNotification);
-        locate.setButtonText(hasFirmware ? juce::String::fromUTF8("Firmware OK · 2.54") :
-                             info.rejected ? juce::String::fromUTF8("Firmware error · Retry...") : "Locate firmware...");
+        settingsButton.setButtonText(hasFirmware ? "Settings" : "Load firmware...");
+        settingsButton.setTooltip("Audio, interface, firmware and project information");
         firmwareError.setText(info.error, juce::dontSendNotification);
-        locate.setTooltip(info.error.isEmpty() ? (hasFirmware ? info.activeFile.getFullPathName() : "Choose Moto POD 2.54 firmware") : info.error);
     }
 
     void refreshSelectorDials(bool tap, bool visualMode) {
@@ -1327,7 +1389,9 @@ private:
                 dial.target = {};
             lastProgram = program;
         }
-        const auto tap = (view && view->state.tap) || ((mouseButtons | keyButtons) & tapMask);
+        if (!view || !view->state.advancedAvailable)
+            tapLocked = false;
+        const auto tap = tapLocked || (view && view->state.tap) || ((mouseButtons | keyButtons) & tapMask);
         sendButtons();
         refreshFirmware();
         visual.setButtonText(isVisual ? "Visual" : "Real");
@@ -1365,7 +1429,12 @@ private:
         refreshSelectorDials(tap, isVisual);
         refreshAdvanced();
 
-        bool tapLit = lights & (1u << 7);
+        auto& tapButton = buttonControls.back();
+        tapButton.setButtonText(tapLocked ? "Tap Lock" : "Tap");
+        tapButton.setToggleState(tapLocked, juce::dontSendNotification);
+        const auto& prefs = settings.preferences();
+        const bool blink = look.isHardware() ? prefs.blinkHardware : prefs.blinkCompact;
+        bool tapLit = blink && (lights & (1u << 7));
         if (tapLit && view->state.tapOnMs && view->state.tapOffMs) {
             const auto now = juce::Time::getMillisecondCounter();
             if (!tapBlinkStart || tapLedChangedAt != view->state.tapLedChangedAt) {
@@ -1380,7 +1449,7 @@ private:
         for (unsigned i = 0; i < buttons.size(); ++i) {
             buttonControls[i].setEnabled(enabled);
             const auto led = buttons[i].led;
-            const auto lit = led == 7 ? tapLit : led >= 0 && (lights & (1u << led));
+            const auto lit = led == 7 ? (tap || tapLit) : led >= 0 && (lights & (1u << led));
             buttonControls[i].setColour(juce::TextButton::buttonColourId, juce::Colour(lit ? 0xff83404a : dark));
         }
         air.setEnabled(enabled);
@@ -1392,7 +1461,10 @@ private:
     PluginProcessor& processor;
     PanelLook look;
     juce::Label firmwareError, inputLabel, outputLabel;
-    juce::TextButton locate{"Locate firmware..."}, visual, air, stereo, power, advanced{"Advanced"}, appearance;
+    SettingsPanel settings;
+    PopupListener popupListener{*this};
+    bool tapLocked = false;
+    PanelButton settingsButton, visual, air, stereo, power, advanced{"Advanced"}, appearance;
     Display display;
     Indicators indicators;
     juce::Component advancedPanel;
@@ -1403,18 +1475,17 @@ private:
     juce::Label engineLabel, processingLabel;
     std::array<juce::Label, 3> advancedLabels;
     std::array<FineSlider, 3> advancedValues;
-    std::array<juce::TextButton, 3> startupButtons{
-        juce::TextButton{"Cabinet Tuning"}, juce::TextButton{"Service Tests"}, juce::TextButton{"Factory Reset..."}
+    std::array<PanelButton, 3> startupButtons{
+        PanelButton{"Cabinet Tuning"}, PanelButton{"Service Tests"}, PanelButton{"Factory Reset..."}
     };
     int lastProgram = -1;
     std::array<Pot, 7> pots;
     std::array<Selector, 3> selectors;
     std::array<SelectorDial, 2> selectorDials;
     std::array<std::array<juce::Label, selectorDetents>, 2> selectorLegends;
-    std::array<juce::TextButton, 8> buttonControls;
+    std::array<PanelButton, 8> buttonControls;
     FineSlider input, output;
     juce::SliderParameterAttachment inputAttachment, outputAttachment;
-    std::unique_ptr<juce::FileChooser> chooser;
     std::optional<PluginProcessor::PanelView> view;
     std::optional<bool> effectsMenuTap;
     std::optional<std::uint32_t> tapBlinkStart;

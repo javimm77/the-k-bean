@@ -251,7 +251,7 @@ void HeadlessArm::seedPanelAdc(unsigned channel) {
         store(record + 12 + 2 * index, sample, 2);
 }
 
-void HeadlessArm::selectPanelPot(unsigned channel, unsigned sample) {
+void HeadlessArm::selectPanelPot(unsigned channel, unsigned sample, bool forceTap) {
     panelAdc[channel] = sample;
     // Leave special modes on the normal scanner and its own input handlers.
     if (!normalAppReady() || serviceActive() || tunerActive() || cabinetTuningActive() ||
@@ -265,7 +265,7 @@ void HeadlessArm::selectPanelPot(unsigned channel, unsigned sample) {
     seedPanelAdc(channel);
     store(activePot, 0x8001d180 + 16 * descriptors[channel], 4);
     store(potTimer, 200, 4);
-    dispatchPanelPosition(adcIds[channel], sample / 4);
+    dispatchPanelPosition(adcIds[channel], sample / 4, forceTap ? std::optional{true} : std::nullopt);
 }
 
 void HeadlessArm::seedDigitalReadings() {
