@@ -286,8 +286,9 @@ void AudioBridge::setBuffered(StreamingBoard* board, bool enabled) {
     buffered = enabled;
 }
 
-int AudioBridge::latencySamples() const {
-    return reserveFrames + extraLatency() +
+int AudioBridge::latencySamples(DspEngine engine, bool oversample) const {
+    const auto added = StreamingBoard::additionalDelayFrames(engine, oversample) * hostRate / nativeRate;
+    return reserveFrames + extraLatency() + static_cast<int>(std::lround(added)) +
            static_cast<int>(std::lround(toNative.delay() + toHost.delay() * hostRate / nativeRate));
 }
 

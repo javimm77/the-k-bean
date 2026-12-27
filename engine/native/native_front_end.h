@@ -9,6 +9,7 @@
 #include "swell_reference.h"
 
 #include <optional>
+#include <type_traits>
 #include <stdexcept>
 
 #if defined(_MSC_VER)
@@ -18,6 +19,24 @@
 #endif
 
 namespace pod::native {
+
+#ifdef POD_ALIAS_CAPTURE
+class NativeFrontEnd;
+void seedEffects(const NativeFrontEnd&);
+OutputMixFrame probeEffects(const Model&, Acc, bool, OutputMixFrame);
+void seedReverb(const Model&, const Reverb&);
+void probeReverb(const Model&, Acc, const ReverbFrame&);
+void probeDynamics(const Model&, const std::array<Acc, 7>*);
+Acc probeNonlinear(Model&, Acc, Acc);
+Acc probeCabinet(Model&, Acc);
+Acc probePost(Model&, Acc);
+OutputMixFrame probeHoldoff(OutputMixFrame);
+LongDelayFrame probeDelay(const Model&, Acc, const ShortModulationFrame&, LongDelayFrame);
+Sample probeMaster(Sample gain, bool bypass);
+void captureTransition(const Model&, bool bypass, bool cleared, Sample master);
+Acc probeTiming(const Model&, Acc, Acc);
+void captureAmplifier(const Model&, Acc pre, Acc shaped, Acc cabinet);
+#endif
 
 enum class ReplayEnd { handoff, modulation, longDelay, room, spring, air, codec, transition };
 
@@ -191,8 +210,9 @@ public:
 
     // Inlined on purpose: a caller that reads a few fields of the frame, as the streaming engine
     // does, no longer pays to record all the others for every sample.
+    template<class Parallel = void>
     POD_ALWAYS_INLINE FrontEndFrame renderDecoded(Sample even, Sample odd, bool effectsReady,
-                                                  CabinetDma* dma = nullptr) {
+                                                  CabinetDma* dma = nullptr, Parallel* parallel = nullptr) {
         setWord(0, even);
         setWord(1, odd);
         for (unsigned address = 0xe2; address <= 0xf4; address += 2)
@@ -223,6 +243,9 @@ public:
         setWord(0xe, blend.weight);
         setWord(0x12e, blend.meter);
 
+#ifdef POD_ALIAS_CAPTURE
+        probeDynamics(*this, nullptr);
+#endif
         Acc ampIn = blend.output;
         if (features & 2) {
             const auto gate = gateInput(ampIn, history[0x1a2], history[0x1a3],
@@ -260,8 +283,22 @@ public:
                 ampIn = 16 * resonance(signal, 0xfe, 0x2ad).wideLowPass;
             }
             const auto pre = preShape(ampIn);
-            const auto cabinet = cabinetSerial(cabinetParallel(cabinetInput(nonlinear(pre))));
+            if constexpr (!std::is_void_v<Parallel>)
+                if (parallel)
+                    parallel->input(*this, pre);
+#ifdef POD_ALIAS_CAPTURE
+            const auto shaped = probeNonlinear(*this, pre, ampIn);
+            const auto cabinet = probeCabinet(*this, shaped);
+#else
+            const auto shaped = nonlinear(pre);
+            const auto cabinet = cabinetSerial(cabinetParallel(cabinetInput(shaped)));
+#endif
+#ifdef POD_ALIAS_CAPTURE
+            captureAmplifier(*this, pre, shaped, cabinet);
+            const auto post = probePost(*this, cabinet);
+#else
             const auto post = postShape(cabinet);
+#endif
             parameters[0x15] = 0x800;
             Acc output = post;
             if (features & 2) {
@@ -280,9 +317,16 @@ public:
                 if (parameters[0x120] != priorMode)
                     swellCycles += 16;
             }
-            result.checkpoints = {blend.output, ampIn, pre, cabinet, post, output, afterSwell};
+#ifdef POD_ALIAS_CAPTURE
+            result.a = probeTiming(*this, post, afterSwell);
+#else
             result.a = afterSwell;
+#endif
+            result.checkpoints = {blend.output, ampIn, pre, cabinet, post, output, result.a};
         }
+#ifdef POD_ALIAS_CAPTURE
+        probeDynamics(*this, &result.checkpoints);
+#endif
         if (dma)
             effectsReady = dma->ready(features, parameters[9], blend.extraCycles, swellCycles + compressorCycles,
                                       parameters[0x32] & 1, refresh);
@@ -291,19 +335,37 @@ public:
         result.nextPc = runEffects ? 0x2a6u : 0x437u;
         result.swellCursor = parameters[0x127];
         result.swellGain = parameters[0x11f];
+#ifdef POD_ALIAS_CAPTURE
+        if (!result.ampBypassed)
+            seedEffects(*this);
+#endif
         if (end >= ReplayEnd::modulation && runEffects)
             result.modulation = shortModulation.render(parameters, history, result.a);
         result.modulationState = {history[0x29c], history[0x2bf], history[0x2b7]};
         if (longDelay) {
-            if (runEffects)
+            if (runEffects) {
                 result.delay = longDelay->render(parameters, history, result.modulation.send);
+#ifdef POD_ALIAS_CAPTURE
+                result.delay = probeDelay(*this, result.a, result.modulation, result.delay);
+                history[0x2b5] = reg24(result.delay.left);
+                history[0x2b6] = reg24(result.delay.right);
+#endif
+            }
             result.delayState = {history[0x299], history[0x2b9], history[0x29b], history[0x2ba]};
             result.delayOffset = parameters[0xdc];
         }
         if (reverb) {
+#ifdef POD_ALIAS_CAPTURE
+            if (runEffects)
+                seedReverb(*this, *reverb);
+#endif
             if (runEffects)
                 result.reverb = reverb->render(parameters, history, result.delay.left, &result.springSend,
                                                coefficients);
+#ifdef POD_ALIAS_CAPTURE
+            if (runEffects)
+                probeReverb(*this, result.delay.left, result.reverb);
+#endif
             for (unsigned index = 0; index < reverbCursorAddresses.size(); ++index)
                 result.reverbCursors[index] = history[reverbCursorAddresses[index]];
             for (unsigned index = 0; index < springStateAddresses.size(); ++index)
@@ -312,14 +374,26 @@ public:
             result.spring = features & 0x10;
         }
         if (end >= ReplayEnd::air) {
+            if constexpr (!std::is_void_v<Parallel>)
+                if (parallel && !result.ampBypassed)
+                    parallel->visit(*this, runEffects);
             result.mix = runEffects ? mixOutput(parameters, history, reverb->words(airBase, airLength)) :
                                       OutputMixFrame{result.a, result.b};
+#ifdef POD_ALIAS_CAPTURE
+            if (!runEffects && !result.ampBypassed)
+                result.mix = probeHoldoff(result.mix);
+            result.mix = probeEffects(*this, result.a, runEffects, result.mix);
+#endif
             for (unsigned index = 0; index < outputMixAddresses.size(); ++index)
                 result.mixState[index] = history[outputMixAddresses[index]];
             result.airGain = parameters[0xd9];
         }
         if (end >= ReplayEnd::codec) {
+#ifdef POD_ALIAS_CAPTURE
+            const auto master = probeMaster(c(0xe3), result.ampBypassed);
+#else
             const auto master = c(0xe3);
+#endif
             const auto left = masterOutput(result.mix.left, master);
             const auto right = masterOutput(result.mix.right, master);
             setWord(5, left);
@@ -331,6 +405,17 @@ public:
                 if (result.cleared)
                     clearState();
                 result.clearRequest = parameters[0x32];
+                if constexpr (!std::is_void_v<Parallel>) {
+                    if (parallel) {
+                        const auto pcm = parallel->finish(*this, result.ampBypassed, result.cleared, master);
+                        setWord(5, pcm[2]);
+                        setWord(7, pcm[3]);
+                        result.codec.computed = {pcm[2], pcm[3]};
+                    }
+                }
+#ifdef POD_ALIAS_CAPTURE
+                captureTransition(*this, result.ampBypassed, result.cleared, master);
+#endif
             }
             // The current odd input arrives after processing and feeds the next even handler.
             setWord(1, codecOddInput(even));

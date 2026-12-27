@@ -34,6 +34,10 @@
 
 namespace pod {
 
+double StreamingBoard::additionalDelayFrames(DspEngine engine, bool oversample) {
+    return engine == DspEngine::Reimplementation && oversample ? streaming::Processor::delayFrames : 0.0;
+}
+
 // An explicit choice in a session takes precedence over this startup default.
 AudioProcessing defaultAudioProcessing() {
     const char* choice = std::getenv("KBEAN_INLINE");
@@ -186,8 +190,8 @@ private:
 class StreamingBoard::Worker {
 public:
     Worker(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
-           std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine, AudioProcessing processing)
-        : startup{std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine},
+           std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine, AudioProcessing processing, bool oversample)
+        : startup{std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine, oversample},
           inlineBoard(processing == AudioProcessing::Inline) {
         try {
             if (inlineBoard) {
@@ -273,6 +277,7 @@ private:
         std::optional<PowerOn> powerOn;
         AirRoute defaultAir;
         DspEngine engine;
+        bool oversample;
     };
 
     void stop() {
@@ -390,8 +395,8 @@ private:
 class StreamingBoard::Worker::BoardClock final : public HeadlessArmClock {
 public:
     BoardClock(Worker& worker, std::span<const std::uint8_t> image, const std::optional<ProjectState>& state,
-               bool jit, std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine)
-        : HeadlessArmClock(slotTicks), worker(worker), dsp(image, jit, engine),
+               bool jit, std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine, bool oversample)
+        : HeadlessArmClock(slotTicks), worker(worker), dsp(image, jit, engine, oversample),
           arm(HeadlessArm::NativeDspStartup{}, image, dsp,
               state ? std::span(state->presetFlash) : std::span<const std::uint8_t>{},
               state ? std::span(state->globalFlash) : std::span<const std::uint8_t>{},
@@ -671,7 +676,7 @@ private:
 void StreamingBoard::Worker::run() noexcept {
     try {
         BoardClock clock{*this, *startup.image, startup.state, startup.jit, startup.powerOn, startup.defaultAir,
-                         startup.engine};
+                         startup.engine, startup.oversample};
         clock.stream(startup.scanPanel);
     } catch (const StopBoard&) {
         return;
@@ -733,8 +738,8 @@ void StreamingBoard::Worker::helperMain() noexcept {
 }
 
 StreamingBoard::StreamingBoard(Image image, const std::optional<ProjectState>& state, bool jit, bool scanPanel,
-                               std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine, AudioProcessing processing)
-    : worker(std::make_unique<Worker>(std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine, processing)),
+                               std::optional<PowerOn> powerOn, AirRoute defaultAir, DspEngine engine, AudioProcessing processing, bool oversample)
+    : worker(std::make_unique<Worker>(std::move(image), state, jit, scanPanel, powerOn, defaultAir, engine, processing, oversample)),
       lastPanel(worker->initialPanel) {}
 
 StreamingBoard::~StreamingBoard() = default;

@@ -21,6 +21,10 @@ inline Sample phaseCurve(Sample input) {
     return reg24(2 * extended(input) - multiply(input, magnitude));
 }
 
+#ifdef POD_ALIAS_CAPTURE
+void shapePhases(Sample* newestFirst, Sample drive, unsigned shift);
+#endif
+
 class Model {
   public:
     std::array<std::uint32_t, 0x400> parameters{};
@@ -94,17 +98,36 @@ class Model {
     }
 
     Acc nonlinear(Acc x) {
+#ifdef POD_ALIAS_CAPTURE
+        shapeFrame(x);
+        return reconstructFrame();
+    }
+
+    void shapeFrame(Acc x) {
+#endif
         for (unsigned phase = 0; phase < 6; ++phase) {
             unsigned at = 0x56 + phase * 6;
             Acc up = multiply(k(at), reg24(x));
             for (unsigned j = 1; j < 6; ++j)
                 up += multiply(k(at + j), history[0x1cb + j - 1]);
+#ifdef POD_ALIAS_CAPTURE
+            history[0x1d0 + phase] = reg24(up);
+        }
+        shapePhases(&history[0x1d0], uc(0x18), 2 + uc(0x1a) + uc(0x1c));
+#else
             const Sample driven = limitDrive(reg24(up), uc(0x18), 2 + uc(0x1a) + uc(0x1c));
             history[0x1d0 + phase] = phaseCurve(driven);
         }
+#endif
         for (int j = 4; j > 0; --j)
             history[0x1cb + j] = history[0x1cb + j - 1];
         history[0x1cb] = reg24(x);
+#ifndef POD_ALIAS_CAPTURE
+        return reconstructFrame();
+#endif
+    }
+
+    Acc reconstructFrame() {
         Acc fir[2]{};
         for (unsigned pass = 0; pass < 2; ++pass)
             for (unsigned j = 0; j < 9; ++j)

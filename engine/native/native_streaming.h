@@ -5,6 +5,8 @@
 #include "native_front_end.h"
 #include "native_shi.h"
 #include "native_startup.h"
+#include "oversampling/processor.h"
+#include <memory>
 
 namespace pod::native {
 
@@ -13,6 +15,10 @@ namespace pod::native {
 class StreamingDsp final : public pod::ControllerDsp {
 public:
     NativeFrontEnd model{ReplayEnd::transition};
+    explicit StreamingDsp(bool oversample = false)
+        : stream(oversample ? std::make_unique<streaming::Processor>() : nullptr) {}
+
+    std::unique_ptr<streaming::Processor> stream;
     bool uploaded = false;
 
     void verifyBoot(bool) override { shi::check(uploaded, "Missing Mode 1 upload"); }
@@ -80,6 +86,8 @@ public:
             if (event.data && uploaded) {
                 port.reset();
                 dsp.model.resetForUpload();
+                if (dsp.stream)
+                    dsp.stream->reset();
                 dsp.uploaded = false;
                 uploaded = 0;
                 input = output = {};
@@ -146,7 +154,7 @@ private:
         dma.start = start;
         auto& model = dsp.model;
         // The port and the start-up above are all that store into X memory besides the program.
-        const auto frame = model.renderDecoded(s24(input[0]), s24(model.parameters[1]), true, &dma);
+        const auto frame = model.renderDecoded(s24(input[0]), s24(model.parameters[1]), true, &dma, dsp.stream.get());
         // Keep the actual second codec word from the host converter for the next pair.
         model.parameters[1] = input[1];
         output = {frame.codec.captured[0] & wordMask, frame.codec.captured[1] & wordMask};

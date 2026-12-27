@@ -25,6 +25,7 @@ public:
         std::vector<TimedControlEvent> events;
         std::vector<MidiMessage> reports;
     };
+    static double additionalDelayFrames(DspEngine engine, bool oversample);
     static constexpr unsigned sampleRate = 31'250;
     static constexpr std::uint8_t localMidiChannel = 0xff;
 
@@ -35,7 +36,7 @@ public:
     explicit StreamingBoard(Image image, const std::optional<ProjectState>& state = {}, bool jit = true,
                             bool scanPanel = true, std::optional<PowerOn> powerOn = {},
                             AirRoute defaultAir = AirRoute::Direct, DspEngine engine = DspEngine::Original,
-                            AudioProcessing processing = defaultAudioProcessing());
+                            AudioProcessing processing = defaultAudioProcessing(), bool oversample = false);
     ~StreamingBoard();
 
     // Audio words use the low 24 bits. Event arrival is the zero-based frame within this block.

@@ -13,13 +13,14 @@ constexpr auto minInputGainDb = -24.0f;
 constexpr auto maxInputGainDb = 24.0f;
 constexpr auto minOutputLevelDb = -60.0f;
 constexpr auto maxOutputLevelDb = 12.0f;
-constexpr std::array<std::uint8_t, 4> editorSignature{'G', 'A', 'I', 7};
+constexpr std::array<std::uint8_t, 4> editorSignature{'G', 'A', 'I', 8};
 constexpr auto gainStateSize = editorSignature.size() + sizeof(float);
 constexpr auto editorStateSize = gainStateSize + sizeof(float) + 1;
 constexpr auto powerStateSize = editorStateSize + 1;
 constexpr auto bufferStateSize = powerStateSize + 1;
 constexpr auto engineStateSize = bufferStateSize + 1;
 constexpr auto processingStateSize = engineStateSize + 1;
+constexpr auto oversamplingStateSize = processingStateSize + 1;
 constexpr auto hardwarePanelKey = "hardwarePanel";
 
 std::mutex preferencesGate;
@@ -91,18 +92,22 @@ void PluginProcessor::prepareToPlay(double rate, int blockSize) {
     bridge.discardRender(board.get());
     bridge.prepare(rate, blockSize, juce::Decibels::decibelsToGain(inputGain->get()),
                    juce::Decibels::decibelsToGain(outputLevel->get(), minOutputLevelDb));
-    setLatencySamples(bridge.latencySamples());
+    setLatencySamples(bridge.latencySamples(dspEngine(), oversampling()));
 }
 
 bool PluginProcessor::switchProcessing(std::optional<DspEngine> requestedEngine,
-                                       std::optional<AudioProcessing> requestedMode) {
+                                       std::optional<AudioProcessing> requestedMode,
+                                       std::optional<bool> requestedOversampling) {
     // Message thread only. Freeze the old board at a block boundary, including
     // the last buffered block, without holding the callback lock during boot.
     {
         std::scoped_lock lock(configurationGate);
         const auto engine = requestedEngine.value_or(dspEngine());
         const auto mode = requestedMode.value_or(audioProcessing());
-        if (engine == dspEngine() && mode == audioProcessing())
+        if (requestedOversampling && engine != DspEngine::Reimplementation)
+            return false;
+        const bool oversample = requestedOversampling.value_or(oversampling());
+        if (engine == dspEngine() && mode == audioProcessing() && oversample == oversampling())
             return true;
         try {
             if (mode > AudioProcessing::Inline)
@@ -119,10 +124,13 @@ bool PluginProcessor::switchProcessing(std::optional<DspEngine> requestedEngine,
                 if (!available)
                     throw std::runtime_error("Return to guitar mode to change processing.");
                 auto candidate = std::make_unique<StreamingBoard>(image, state, true, true, std::nullopt,
-                    StreamingBoard::AirRoute::Direct, engine, mode);
+                    StreamingBoard::AirRoute::Direct, engine, mode, oversample);
                 replaceBoard(std::move(candidate));
             }
+            const juce::ScopedLock callbackLock(getCallbackLock());
             selectedEngine.store(engine, std::memory_order_relaxed);
+            selectedOversampling.store(oversample, std::memory_order_relaxed);
+            setLatencySamples(bridge.latencySamples(engine, oversample));
             selectedProcessing.store(mode, std::memory_order_relaxed);
             stateError.clear();
         } catch (const std::exception& error) {
@@ -139,7 +147,7 @@ bool PluginProcessor::switchProcessing(std::optional<DspEngine> requestedEngine,
 void PluginProcessor::setBufferedAudio(bool enabled) {
     const juce::ScopedLock lock(getCallbackLock());
     updateBuffer(enabled);
-    setLatencySamples(bridge.latencySamples());
+    setLatencySamples(bridge.latencySamples(dspEngine(), oversampling()));
 }
 
 void PluginProcessor::updateBuffer(bool enabled) {
@@ -223,7 +231,7 @@ bool PluginProcessor::loadFirmware(const juce::File& file, bool remember) {
         std::unique_ptr<StreamingBoard> candidate;
         if (poweredOn()) {
             const auto startup = normalApplication ? std::nullopt : std::optional(StreamingBoard::PowerOn{});
-            candidate = std::make_unique<StreamingBoard>(validImage, state, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine(), audioProcessing());
+            candidate = std::make_unique<StreamingBoard>(validImage, state, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine(), audioProcessing(), oversampling());
         }
         image = std::move(validImage);
         replaceBoard(std::move(candidate));
@@ -248,7 +256,7 @@ bool PluginProcessor::setPower(bool enabled, unsigned heldButtons) {
     try {
         if (enabled) {
             const auto startup = StreamingBoard::PowerOn{heldButtons & (HeadlessArm::panelDigitalMask & ~15u)};
-            auto candidate = std::make_unique<StreamingBoard>(image, savedState, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine(), audioProcessing());
+            auto candidate = std::make_unique<StreamingBoard>(image, savedState, true, true, startup, StreamingBoard::AirRoute::Direct, dspEngine(), audioProcessing(), oversampling());
             replaceBoard(std::move(candidate));
             powerOn.store(true, std::memory_order_relaxed);
             restartFromFlash = false;
@@ -321,6 +329,7 @@ void PluginProcessor::applyEditorSettings(const EditorSettings& settings) {
     static_cast<juce::AudioProcessorParameter&>(*outputLevel).setValue(outputLevel->convertTo0to1(settings.output));
     setVisualPanel(settings.visual);
     updateBuffer(settings.buffered);
+    selectedOversampling.store(settings.oversample, std::memory_order_relaxed);
     selectedEngine.store(settings.engine, std::memory_order_relaxed);
     selectedProcessing.store(settings.processing, std::memory_order_relaxed);
     powerOn.store(settings.power != PowerState::Off, std::memory_order_relaxed);
@@ -372,6 +381,7 @@ void PluginProcessor::getStateInformation(juce::MemoryBlock& destination) {
         stream.writeBool(bufferedAudio());
         stream.writeByte(static_cast<char>(dspEngine()));
         stream.writeByte(static_cast<char>(audioProcessing()));
+        stream.writeBool(oversampling());
     } catch (const std::exception& error) {
         stateError = juce::String::fromUTF8(error.what());
     }
@@ -386,11 +396,11 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
         EditorSettings settings;
         const auto size = bytes.size() >= ProjectState::encodedSize ? bytes.size() - ProjectState::encodedSize : bytes.size();
         if (size == gainStateSize || size == editorStateSize || size == powerStateSize || size == bufferStateSize ||
-            size == engineStateSize || size == processingStateSize) {
+            size == engineStateSize || size == processingStateSize || size == oversamplingStateSize) {
             const auto record = bytes.last(size);
             const auto version = record[3];
             const auto expectedVersion = size == editorStateSize ? 3 : size == powerStateSize ? 4 : size == bufferStateSize ? 5 :
-                                         size == engineStateSize ? 6 : 7;
+                                         size == engineStateSize ? 6 : size == processingStateSize ? 7 : 8;
             if (!std::ranges::equal(record.first(3), std::span(editorSignature).first(3)) ||
                 (size == gainStateSize ? version != 1 && version != 2 : version != expectedVersion))
                 throw std::runtime_error("Unsupported editor state format");
@@ -421,15 +431,22 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
             if (!std::isfinite(settings.input) || settings.input < minInputGainDb || settings.input > maxInputGainDb ||
                 !std::isfinite(settings.output) || settings.output < minOutputLevelDb || settings.output > maxOutputLevelDb)
                 throw std::runtime_error("Invalid level settings");
+            if (version >= 8) {
+                const auto flag = static_cast<std::uint8_t>(stream.readByte());
+                if (flag > 1)
+                    throw std::runtime_error("Invalid oversampling choice");
+                settings.oversample = flag != 0;
+            }
             bytes = bytes.first(bytes.size() - size);
         }
         const auto state = bytes.empty() ? std::nullopt : std::optional(decodeProjectState(bytes));
         std::unique_ptr<StreamingBoard> candidate;
         const bool coldBoot = settings.power == PowerState::ColdOn;
         if (image && settings.power != PowerState::Off &&
-            (state || !board || coldBoot || settings.engine != dspEngine() || settings.processing != audioProcessing())) {
+            (state || !board || coldBoot || settings.engine != dspEngine() || settings.processing != audioProcessing() ||
+             settings.oversample != oversampling())) {
             const auto startup = coldBoot ? std::optional(StreamingBoard::PowerOn{}) : std::nullopt;
-            candidate = std::make_unique<StreamingBoard>(image, state, true, true, startup, StreamingBoard::AirRoute::Direct, settings.engine, settings.processing);
+            candidate = std::make_unique<StreamingBoard>(image, state, true, true, startup, StreamingBoard::AirRoute::Direct, settings.engine, settings.processing, settings.oversample);
         }
         if (state || settings.power == PowerState::Off)
             savedState = state;
@@ -449,7 +466,7 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
     // Refresh the editor and host after releasing the configuration lock.
     {
         const juce::ScopedLock lock(getCallbackLock());
-        setLatencySamples(bridge.latencySamples());
+        setLatencySamples(bridge.latencySamples(dspEngine(), oversampling()));
     }
     for (auto* level : {inputGain, outputLevel}) {
         auto& parameter = static_cast<juce::AudioProcessorParameter&>(*level);

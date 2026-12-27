@@ -2,17 +2,17 @@
 
 The K-Bean recreates the Line 6 POD 2.0 guitar amp, cabinet and effects processor. It is available as a VST3 plug-in and a standalone app for Windows and Linux x86-64, with experimental standalone, VST3 and Audio Unit builds for Apple Silicon. It targets the newer FBV-compatible hardware revision known as the **Moto POD**, running firmware **2.54**. [Line 6 firmware version notes](https://kb.line6.com/eprom-upgrade-and-f-a-q).
 
-**2.2.0** reduces CPU use in both DSP engines, adds an Inline or Worker choice in Advanced and fixes mouse wheel control of selectors and knobs.
+**New in 3.0.0** — Switch between the redesigned Compact and Hardware panels, hold **Shift** while scrolling to fine-tune a knob, or try **Advanced → Oversampling** to reduce amplifier aliasing. Oversampling is off by default, so existing sessions keep their original sound.
 
 Choose between two DSP engines in **Advanced**. New instances use the faster C++ engine. Older projects reopen with the original DSP emulator. Both require your own copy of firmware 2.54. [Download](#download) · [Choose an engine](#choose-a-dsp-engine) · [Build from source](#build-from-source)
 
 **Compact**
 
-![Compact view with factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-compact.png)
+![Compact view with edited preset 2D and firmware 2.54 loaded](assets/the-k-bean-compact.png)
 
 **Hardware**
 
-![Hardware view with the same factory preset 1A and firmware 2.54 loaded](assets/the-k-bean-hardware.png)
+![Hardware view with the same edited preset 2D and firmware 2.54 loaded](assets/the-k-bean-hardware.png)
 
 ## How it works
 
@@ -28,21 +28,13 @@ The physical FBV pedalboard and its connector protocol are outside the plug-in's
 
 ## Download
 
-For an offline build, download the [2.2.0 source with pinned dependencies](https://github.com/javimm77/the-k-bean/releases/download/v2.2.0/The-K-Bean-2.2.0-source-with-dependencies.tar.gz) and follow the [manual build instructions](BUILDING.md#manual-dependency-setup).
+[Download the latest published release](https://github.com/javimm77/the-k-bean/releases/latest). Check the version on the release page before downloading. The source on `main` may be newer than the available binaries.
 
-For use in a DAW, extract the plug-in ZIP and follow the [installation and firmware steps](#install-and-load-the-firmware).
+- **For a DAW**, choose the plug-in ZIP for Windows x86-64, Linux x86-64 or macOS arm64. All include VST3. The Mac ZIP also includes the Audio Unit. Follow the [installation and firmware steps](#install-and-load-the-firmware).
+- **To play without a DAW**, choose the ZIP with `standalone` in its name and follow the [audio and MIDI setup steps](#run-the-standalone-app).
+- **To build offline**, choose the `source-with-dependencies.tar.gz` archive for your release and follow the [manual build instructions](BUILDING.md#manual-dependency-setup).
 
-- [The K-Bean 2.2.0 for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.2.0/The-K-Bean-2.2.0-windows-x86_64.zip)
-- [The K-Bean 2.2.0 for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.2.0/The-K-Bean-2.2.0-linux-x86_64.zip)
-- [The K-Bean 2.2.0 for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.2.0/The-K-Bean-2.2.0-macos-arm64.zip)
-
-To play without a DAW, extract a **standalone** ZIP and follow the [audio and MIDI setup steps](#run-the-standalone-app).
-
-- [The K-Bean 2.2.0 Standalone for Windows x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.2.0/The-K-Bean-2.2.0-standalone-windows-x86_64.zip)
-- [The K-Bean 2.2.0 Standalone for Linux x86-64](https://github.com/javimm77/the-k-bean/releases/download/v2.2.0/The-K-Bean-2.2.0-standalone-linux-x86_64.zip)
-- [The K-Bean 2.2.0 Standalone for macOS on Apple Silicon (experimental)](https://github.com/javimm77/the-k-bean/releases/download/v2.2.0/The-K-Bean-2.2.0-standalone-macos-arm64.zip)
-
-All builds require your local firmware 2.54 MPF. Find the platform requirements, checksums and corresponding source on the [release page](https://github.com/javimm77/the-k-bean/releases/tag/v2.2.0).
+All builds require your local firmware 2.54 MPF. The release page lists checksums for the packages.
 
 **macOS on Apple Silicon.** The experimental downloads require macOS 15 or newer. Playback with firmware on a Mac is still pending. If you can test it, please report your macOS version and audio interface, and the DAW version if applicable. [macOS build guide](BUILD_MACOS.md) · [GitHub Issues](https://github.com/javimm77/the-k-bean/issues/new).
 
@@ -55,6 +47,10 @@ Open **Advanced** in either editor layout. Use **DSP Engine** to choose how this
 | **DSP Reimplementation** | The default for new instances and the first standalone launch. Use it for lower CPU load when playing or running multiple tracks. |
 | **Original DSP** | Runs the original DSP program. Projects and standalone settings saved before 2.0 select this engine automatically. |
 
+**Oversampling** is off by default, including when you open older sessions. Turn it on in Advanced to reduce aliasing in the amplifier. DSP Reimplementation processes the drive curve at 750 kHz while effects stay at 31,250 Hz. The difference can be subtle with a guitar. This option uses more CPU and adds about 1.87 ms of latency, which the plug-in reports to your host. That adds 90 samples at 48 kHz or 180 samples at 96 kHz. Original DSP disables the switch and ignores the setting. Switching back restores your choice.
+
+The DAW saves the setting per instance. The standalone app restores it after a normal exit. Change it between takes because switching briefly pauses audio and restarts effect tails. Save a separate copy of the project if you plan to use an earlier build.
+
 **Audio Processing** controls where the engine runs. You can use either setting with either DSP engine.
 
 - **Inline** runs synchronous processing on the calling thread. This is the default on Windows and Linux. It is experimental on macOS.
@@ -66,7 +62,7 @@ Change either menu between takes. Audio pauses briefly, MIDI arriving during tha
 
 **Upgrading from 1.x.** Replace the old bundle and rescan your plug-ins. Open an existing project, select DSP Reimplementation if you want to switch, then save a new copy. The DAW saves the engine with each instance. The standalone app remembers it on normal exit. Keep your original project if you may return to 1.x.
 
-**Performance.** In a 48 kHz single-track test with 64-sample blocks and DSP Buffer at 0, the C++ engine used about 91% less process CPU time on Windows and 85% less on Linux under WSL2. Both engines produced identical audio in these tests and reported 84 samples of latency. These figures come from a Ryzen 9 9950X3D running a dedicated JUCE test host with the editor closed. Results vary with the computer, driver and workload. If you hear crackles at 64 samples, try 128 in the audio interface settings.
+**Performance.** In a 48 kHz single-track test with 64-sample blocks and DSP Buffer at 0, the C++ engine used about 91% less process CPU time on Windows and 85% less on Linux under WSL2. With oversampling off, both engines produced identical audio in these tests and reported 84 samples of latency. These figures come from a Ryzen 9 9950X3D running a dedicated JUCE test host with the editor closed. Results vary with the computer, driver and workload. At 96 kHz, start with 128 samples in the audio interface settings. If you hear crackles, try a larger buffer.
 
 ## Build from source
 
@@ -103,10 +99,10 @@ Use the `TheKBean_Standalone` target to build the desktop application. On Linux,
 
 ## Play and edit
 
-- Select **Hardware** below the plug-in name to open the curved panel. **Output Level** is the lower-left knob. Model names appear around the two selector dials, which wrap in both directions as you drag, scroll or use the arrow keys with the dial focused. Hold **Tap** or **F** to show the second amp bank and turn Effects to select a cabinet. Use **Compact** for the separate model menus. The plug-in remembers the layout on this computer and keeps the current sound and edits during the switch. **Real / Visual** controls how the knob positions are displayed in either layout.
+- Select **Hardware** below the plug-in name to open the curved panel. **Output Level** is the lower-left knob. Hover over a level or tone knob to reveal its editable value. Compact keeps these values visible. Model names appear around the two selector dials, which wrap in both directions as you drag, scroll or use the arrow keys with the dial focused. Hold **Tap** or **F** to show the second amp bank and turn Effects to select a cabinet. Use **Compact** for the separate model menus. The plug-in remembers the layout on this computer and keeps the current sound and edits during the switch. **Real / Visual** controls how the knob positions are displayed in either layout.
 - Feed a dry mono guitar signal to the plug-in. On a stereo track it uses the left input. Set **Input Gain** for the DI level. The **Clip** indicator reports an input-stage peak. **Output Level** applies to both plug-in outputs and goes up to +12 dB. **Channel Volume** belongs to the preset.
-- Use the arrows to select a channel from **1A** to **9D**. **Visual** displays the active controls after a recall. **Real** displays the physical control positions and their **Active** values. The separate **Cabinet** menu displays the active cabinet in either view. The **A.I.R.** switch starts in **Direct** on a new instance.
-- Hover over **Amp Models**, **Cabinet** or **Effects** in Compact and scroll to step through the list without opening it. Hold **Tap** over Effects to step through cabinets. In either layout, scroll over a knob for a direct adjustment or drag it to use the original panel response.
+- Use the arrows to select a channel from **1A** to **9D**. **Visual** displays the active controls after a recall. **Real** displays the physical control positions and the active values or model names below them. The separate **Cabinet** menu displays the active cabinet in either view. The **A.I.R.** switch starts in **Direct** on a new instance.
+- Hover over **Amp Models**, **Cabinet** or **Effects** in Compact and scroll to step through the list without opening it. Hold **Tap** over Effects to step through cabinets. In either layout, scroll over a knob for a direct adjustment or drag it to use the original panel response. Hold **Shift** while scrolling for one fine step per wheel event on the seven knobs, Input Gain and Output Level (0.1 dB), or the Advanced sliders (one MIDI value). Model dials and menus keep their normal steps.
 - With the editor focused, the top row uses **Q W E R** for Next, Manual, MIDI and Save. The bottom row uses **A S D F** for Previous, Tuner, Noise Gate and Tap. Hold **F** or the on-screen Tap button to see secondary knob functions and choose cabinets from the Effects selector.
 - In Tuner, the left arrow means flat, the right arrow means sharp, and both arrows mean the input is within the tuning window. A dash means the tuner has no valid note.
 - Open **Advanced** to adjust Reverb Type, Gate Threshold, Gate Decay and A.I.R. Room. It also offers Cabinet Tuning, Service Tests and Factory Reset. Factory Reset clears the instance's saved presets and settings after confirmation.

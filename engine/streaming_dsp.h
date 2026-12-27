@@ -13,13 +13,13 @@ class StreamingDsp final : public ControllerDsp {
     struct Guitar {
         native::StreamingDsp dsp;
         native::StreamingContext context;
-        explicit Guitar(std::span<const std::uint8_t> image) : context(dsp, image) {}
+        explicit Guitar(std::span<const std::uint8_t> image, bool oversample) : dsp(oversample), context(dsp, image) {}
     };
 
 public:
-    StreamingDsp(std::span<const std::uint8_t> image, bool jit, DspEngine engine)
+    StreamingDsp(std::span<const std::uint8_t> image, bool jit, DspEngine engine, bool oversample = false)
         : originalContext(original, false, jit, false, jit ? Dma5Mode::Batch : Dma5Mode::PerWord, true),
-          guitar(engine == DspEngine::Reimplementation ? std::make_unique<Guitar>(image) : nullptr),
+          guitar(engine == DspEngine::Reimplementation ? std::make_unique<Guitar>(image, oversample) : nullptr),
           useNative(guitar != nullptr) {}
 
     void selectImage(unsigned mode, std::uint64_t cycle, bool nextEven) {

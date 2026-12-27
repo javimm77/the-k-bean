@@ -32,6 +32,9 @@ juce_add_plugin(TheKBean
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     VST3_CATEGORIES Fx Distortion
 )
+juce_add_binary_data(KBeanArtwork NAMESPACE KBeanArtwork HEADER_NAME KBeanArtwork.h SOURCES assets/Enclosure.png)
+set_target_properties(KBeanArtwork PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(TheKBean PRIVATE KBeanArtwork)
 target_sources(TheKBean PRIVATE AudioBridge.cpp PanelEditor.cpp PluginProcessor.cpp)
 target_compile_features(TheKBean PRIVATE cxx_std_20)
 target_compile_definitions(TheKBean PRIVATE

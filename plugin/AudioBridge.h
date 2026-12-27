@@ -17,7 +17,7 @@ public:
     void reset(float inputGain, float outputGain);
     void discardRender(StreamingBoard* board);
     void setBuffered(StreamingBoard* board, bool enabled);
-    int latencySamples() const;
+    int latencySamples(DspEngine engine, bool oversample) const;
     bool process(StreamingBoard& board, juce::AudioBuffer<float>& audio,
                  juce::MidiBuffer& midi, std::span<const TimedControlEvent> panel, int hostProgram,
                  float inputGain, float outputGain, StreamingBoard::ProcessingMode mode);
